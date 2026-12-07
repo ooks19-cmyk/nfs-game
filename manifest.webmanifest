@@ -1,0 +1,32 @@
+{
+  "name": "국과수 타이쿤 : 약독물 감정관",
+  "short_name": "국과수 타이쿤",
+  "description": "국과수 약독물 감정관 전처리·GC-MS·LC-MS/MS·IC 실시간 전략 RPG",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f131f",
+  "theme_color": "#0f131f",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

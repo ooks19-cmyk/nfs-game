@@ -1,13 +1,13 @@
 # 작업 진행 상황 (Progress)
 
 ## 작업 목표
-- 신뢰도 칭호(`95%`·`98%`·`100%`) 달성 후 신뢰도가 낮아져도 해당 판에서 칭호가 계속 유지되도록 수정 후 Git 커밋 및 푸시
+- 게임 내 애셋(`김동훈 감정관`, `GC-MS`, `바이알`, `.pixel-panel` 테마)을 활용한 PWA 아이콘 세트 및 `manifest.webmanifest` 생성
 
 ## 현재 진행 상태
-- [x] `js/ui.js`: `updateHUD()` 및 `openInventoryModal()`이 현재 `state.reliability`가 아닌 `peakRel`(`Math.max(state.peakReliability, state.reliability)`) 기준으로 활성 칭호 뱃지를 표시하도록 수정
-- [x] `index.html`: 캐시 버스터 `?v=20261240` 갱신
-- [x] `node --check`, 4종 회귀 테스트, `TITLE_RETENTION_OK` 검증 통과
-- [x] `.agents/log.md` 기록 및 `git commit` / `git push` 진행
+- [x] `icons/`: `icon-192.png` (192×192), `icon-512.png` (512×512), `icon-512-maskable.png` (512×512), `apple-touch-icon.png` (180×180), `favicon-32.png` (32×32) 생성 및 이미지 검수 완료
+- [x] `manifest.webmanifest`: PWA 매니페스트(`name`, `short_name`, `display: standalone`, `icons` 3종) 생성
+- [x] `index.html`: `manifest.webmanifest`, `theme-color`, `apple-touch-icon`, `favicon` 메타/링크 연결
+- [x] 매니페스트 JSON 파싱, PNG 해상도 5종, 로컬 서버 HTTP `200` 응답 확인 완료
 
 ## 다음 단계
 - 없음 (완료)
