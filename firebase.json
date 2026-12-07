@@ -1,0 +1,21 @@
+{
+  "auth": {
+    "providers": {
+      "anonymous": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "국과수 타이쿤",
+        "supportEmail": "ooks19@gmail.com",
+        "authorizedRedirectUris": [
+          "https://my-data-f2c6b.firebaseapp.com/__/auth/handler",
+          "http://localhost:8765"
+        ]
+      }
+    }
+  },
+  "firestore": {
+    "database": "(default)",
+    "location": "asia-northeast3",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}

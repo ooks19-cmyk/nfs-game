@@ -1,13 +1,13 @@
 # 작업 진행 상황 (Progress)
 
 ## 작업 목표
-- `g:\내 드라이브\투자정리2\nfs_game` 로컬 Git 저장소 초기화 및 GitHub 원격(`https://github.com/ooks19-cmyk/nfs-game.git`) 연결·푸시
+- 신뢰도 칭호(`95%`·`98%`·`100%`) 달성 후 신뢰도가 낮아져도 해당 판에서 칭호가 계속 유지되도록 수정 후 Git 커밋 및 푸시
 
 ## 현재 진행 상태
-- [x] `.gitignore` 생성
-- [x] 로컬 저장소 `main` 브랜치 초기화, `origin` 원격 등록 및 로컬 Git 사용자 설정
-- [x] 초기 커밋(`f3c9b95`) 생성 및 `origin/main` 최초 푸시 완료
-- [x] `git remote -v`, `git status -sb`, `git ls-remote --heads origin` 검증 통과
+- [x] `js/ui.js`: `updateHUD()` 및 `openInventoryModal()`이 현재 `state.reliability`가 아닌 `peakRel`(`Math.max(state.peakReliability, state.reliability)`) 기준으로 활성 칭호 뱃지를 표시하도록 수정
+- [x] `index.html`: 캐시 버스터 `?v=20261240` 갱신
+- [x] `node --check`, 4종 회귀 테스트, `TITLE_RETENTION_OK` 검증 통과
+- [x] `.agents/log.md` 기록 및 `git commit` / `git push` 진행
 
 ## 다음 단계
-- 없음 (완료, `main...origin/main` 동기화)
+- 없음 (완료)

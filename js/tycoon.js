@@ -1,6 +1,83 @@
 (function () {
   window.NFS = window.NFS || {};
 
+  function getDifficulty() {
+    const d = (window.NFS && window.NFS.difficulty) || {};
+    return {
+      budget: { tutorialInitial: 5000000000, rushQuickStart: 4500000000, ...(d.budget || {}) },
+      spawn: {
+        initialSpawnCooldownSec: 3,
+        firstSpawnCooldownSec: 40,
+        baseIntervalSec: 55,
+        minIntervalSec: 28,
+        speedupStepSec: 90,
+        speedupDropSec: 3,
+        maxActiveCases: 6,
+        midTierUnlockElapsedSec: 180,
+        midTierUnlockCompleted: 3,
+        fullPoolUnlockElapsedSec: 300,
+        urgentStartElapsedSec: 240,
+        urgentChance: 0.15,
+        urgentDeadlineMultiplier: 0.75,
+        urgentRewardMultiplier: 2,
+        ...(d.spawn || {})
+      },
+      deadlines: { difficulty1Sec: 240, difficulty2Sec: 300, difficulty3Sec: 360, ...(d.deadlines || {}) },
+      reliability: { initial: 90.0, max: 100.0, gameOverThreshold: 80.0, ...(d.reliability || {}) },
+      infra: { initialPowerMax: 6, initialFridgeMax: 12, fridgePenaltyIntervalSec: 10, fridgePenaltyDelta: -0.5, ...(d.infra || {}) },
+      protocolHintLimit: typeof d.protocolHintLimit === 'number' ? d.protocolHintLimit : 10,
+      scoring: {
+        earlyThresholdRatio: 0.4,
+        earlyRelDelta: 1.0,
+        earlyUrgentRelDelta: 2.0,
+        earlyRewardMultiplier: 1.3,
+        onTimeRelDelta: 0.5,
+        overdueRelDelta: -1.5,
+        overdueRewardMultiplier: 0.5,
+        typoRelDeltaPerItem: -4.0,
+        typoRewardMultiplier: 0.5,
+        wrongBuildRelDelta: -6.0,
+        missingQcRelDelta: -2.5,
+        ...(d.scoring || {})
+      },
+      prepTiming: {
+        greenStartPct: 38,
+        greenEndPct: 62,
+        cursorSpeedPerTick: 3.1,
+        autoSpeSec: 30,
+        perfectPurity: 98,
+        failPurity: 78,
+        lowPurityThreshold: 85,
+        lowPurityRewardMult: 0.75,
+        lowPurityRelDelta: -0.5,
+        ...(d.prepTiming || {})
+      },
+      faults: {
+        enabled: true,
+        gracePeriodSec: 180,
+        chancePerRun: 0.14,
+        lowPurityBonusChance: 0.15,
+        noFilterBonusChance: 0.25,
+        maxConcurrent: 2,
+        cooldownSec: 90,
+        directFixCost: 5000000,
+        wrongFixPenaltySec: 5,
+        engineerCallCost: 10000000,
+        engineerRepairSec: 60,
+        ...(d.faults || {})
+      }
+    };
+  }
+
+  function computeSpawnInterval(elapsedSec) {
+    const sp = getDifficulty().spawn;
+    const step = Math.max(1, sp.speedupStepSec || 90);
+    const drop = Math.max(0, sp.speedupDropSec || 0);
+    const base = Math.max(1, sp.baseIntervalSec || 55);
+    const min = Math.max(1, sp.minIntervalSec || 28);
+    return Math.max(min, base - Math.floor((elapsedSec || 0) / step) * drop);
+  }
+
   function createDefaultWorkbenches() {
     return {
       workbench: { id: 'workbench', name: '제1실험실 실험대', mapId: 'lab', status: 'idle', job: null, elapsedSec: 0, totalSec: 0 },
@@ -9,11 +86,13 @@
   }
 
   function createRushDefaults() {
+    const diff = getDifficulty();
     return {
       mode: 'tutorial', // 'tutorial' | 'rush'
-      reliability: 90.0,
-      powerMax: 6,
-      fridgeMax: 12,
+      reliability: diff.reliability.initial,
+      peakReliability: diff.reliability.initial,
+      powerMax: diff.infra.initialPowerMax,
+      fridgeMax: diff.infra.initialFridgeMax,
       fridgeUsed: 0,
       roomsUnlocked: ['office', 'lab'],
       machines: [],
@@ -22,7 +101,7 @@
       preparedBatches: [],
       nextCaseNo: 101,
       rushElapsedSec: 0,
-      spawnCooldown: 3,
+      spawnCooldown: diff.spawn.initialSpawnCooldownSec,
       fridgePenaltyTimer: 0,
       completedCount: 0,
       completedTimestamps: [],
@@ -95,15 +174,17 @@
 
   function enterRushMode(state, options = {}) {
     const { ANALYZER_TYPES } = window.NFS.data;
+    const diff = getDifficulty();
     state.mode = 'rush';
     state.flags.openingDone = true;
     state.evidenceDelivered = true;
     state.tvMode = 'news';
-    state.reliability = 90.0;
+    state.reliability = diff.reliability.initial;
+    state.peakReliability = diff.reliability.initial;
     state.gameOver = false;
     state.gameOverReason = null;
     state.rushElapsedSec = 0;
-    state.spawnCooldown = 40;
+    state.spawnCooldown = diff.spawn.firstSpawnCooldownSec;
     state.fridgePenaltyTimer = 0;
     state.fridgeUsed = 0;
     state.cases = [];
@@ -119,11 +200,14 @@
     if (!state.facilityCounts) state.facilityCounts = {};
 
     if (options.quickStart) {
-      state.budget = 4500000000; // 45억 원 (기초 장비 1대 + 시약 보유 상태)
+      state.budget = diff.budget.rushQuickStart;
       state.owned = ['gcms', 'basic_reagent', 'basic_supply'];
       state.flags.askedAI = true;
       state.flags.quest1Done = true;
+      state.flags.gastricAnalyzed = true;
       state.flags.quest2Done = true;
+      state.flags.bloodAnalyzed = true;
+      state.flags.rebuttalDone = true;
       state.flags.quest3Done = true;
       state.machines = [];
     }
@@ -137,12 +221,16 @@
         mapId: 'lab',
         typeId: 'gcms',
         name: `${gcmsMeta.shortName} #1`,
+        level: 1,
         status: 'idle',
         currentBatch: null,
         elapsedSec: 0,
         totalSec: 0,
         fault: null,
         repairSec: 0,
+        faultCooldownSec: 0,
+        fixRetryDelaySec: 0,
+        faultCheckedForBatch: false,
         contaminated: Boolean(state.gcmsContaminated)
       });
     }
@@ -185,12 +273,16 @@
       mapId: slot.mapId,
       typeId,
       name: `${type.shortName} #${num}`,
+      level: 1,
       status: 'idle',
       currentBatch: null,
       elapsedSec: 0,
       totalSec: 0,
       fault: null,
       repairSec: 0,
+      faultCooldownSec: 0,
+      fixRetryDelaySec: 0,
+      faultCheckedForBatch: false,
       contaminated: false
     };
     state.machines.push(machine);
@@ -199,6 +291,82 @@
       ok: true,
       machine,
       message: `🛒 [${machine.name}] 구매 완료! (${slot.label}에 설치됨)`
+    };
+  }
+
+  const MAX_MACHINE_LEVEL = 5;
+  const MACHINE_UPGRADE_COST_MULT = [0.4, 0.8, 1.2, 1.6]; // Lv.1->2, 2->3, 3->4, 4->5 계단식 배율
+
+  function getMachineLevel(machine) {
+    const lv = machine && typeof machine.level === 'number' ? Math.floor(machine.level) : 1;
+    return Math.max(1, Math.min(MAX_MACHINE_LEVEL, lv));
+  }
+
+  function getMachineSpeedMultiplier(levelOrMachine) {
+    const lv =
+      typeof levelOrMachine === 'number'
+        ? Math.max(1, Math.min(MAX_MACHINE_LEVEL, Math.floor(levelOrMachine)))
+        : getMachineLevel(levelOrMachine);
+    // Lv.1=1.0, Lv.2=0.875, Lv.3=0.75, Lv.4=0.625, Lv.5=0.5 (기존의 절반)
+    return 1 - (lv - 1) * 0.125;
+  }
+
+  function getMachineCycleSec(machine) {
+    const { ANALYZER_TYPES } = window.NFS.data;
+    const type = ANALYZER_TYPES.find((x) => x.id === (machine && machine.typeId));
+    const baseCycle = type ? type.cycleSec : 12;
+    return Math.round(baseCycle * getMachineSpeedMultiplier(machine) * 10) / 10;
+  }
+
+  function getMachineBatchDuration(machine, baseTotalSec) {
+    const base = Math.max(1, baseTotalSec || 12);
+    return Math.max(1, Math.round(base * getMachineSpeedMultiplier(machine) * 10) / 10);
+  }
+
+  function getMachineUpgradeCost(machine) {
+    const lv = getMachineLevel(machine);
+    if (lv >= MAX_MACHINE_LEVEL) return null;
+    const { ANALYZER_TYPES } = window.NFS.data;
+    const type = ANALYZER_TYPES.find((x) => x.id === (machine && machine.typeId));
+    const basePrice = type ? type.price : 250000000;
+    const mult = MACHINE_UPGRADE_COST_MULT[lv - 1] || 1.6;
+    return Math.round((basePrice * mult) / 10000000) * 10000000;
+  }
+
+  function upgradeMachine(state, machineId) {
+    const machine = (state.machines || []).find((m) => m.id === machineId);
+    if (!machine) return { ok: false, message: '장비를 찾을 수 없습니다.' };
+    if (machine.status === 'fault' || machine.status === 'repairing') {
+      return { ok: false, message: '고장 또는 수리 중인 장비는 수리 완료 후 레벨업할 수 있습니다.' };
+    }
+    const curLv = getMachineLevel(machine);
+    if (curLv >= MAX_MACHINE_LEVEL) {
+      return { ok: false, message: `이미 최고 레벨(Lv.${MAX_MACHINE_LEVEL})입니다.` };
+    }
+    const cost = getMachineUpgradeCost(machine);
+    if ((state.budget || 0) < cost) {
+      return { ok: false, message: '예산이 부족합니다!' };
+    }
+
+    state.budget -= cost;
+    machine.level = curLv + 1;
+
+    // 분석 진행 중 레벨업 시 현재 진행 비율을 유지하며 총 소요 시간을 즉시 단축
+    if (machine.status === 'running' && machine.totalSec > 0) {
+      const progress = Math.max(0, Math.min(1, (machine.elapsedSec || 0) / machine.totalSec));
+      const baseTotal =
+        (machine.currentBatch && machine.currentBatch.totalSec) ||
+        machine.totalSec / getMachineSpeedMultiplier(curLv);
+      machine.totalSec = getMachineBatchDuration(machine, baseTotal);
+      machine.elapsedSec = Math.min(machine.totalSec, machine.totalSec * progress);
+    }
+
+    const reductionPct = Math.round((1 - getMachineSpeedMultiplier(machine)) * 1000) / 10;
+    return {
+      ok: true,
+      level: machine.level,
+      cost,
+      message: `⬆ [${machine.name}] Lv.${machine.level} 업그레이드 완료! (분석 시간 -${reductionPct}%)`
     };
   }
 
@@ -273,24 +441,28 @@
   }
 
   function isProtocolHintVisible(c) {
+    const limit = getDifficulty().protocolHintLimit;
     const order = getCaseOrder(c);
-    return order >= 1 && order <= PROTOCOL_HINT_LIMIT;
+    return order >= 1 && order <= limit;
   }
 
   function spawnCase(state) {
     const { RUSH_SAMPLES, RUSH_SUBSTANCES, getProtocol } = window.NFS.data;
+    const diff = getDifficulty();
+    const sp = diff.spawn;
+    const dl = diff.deadlines;
     const elapsed = state.rushElapsedSec || 0;
 
-    // 초반에는 보유 장비(GC-MS/단순희석) 위주, 이후 소변 → 5분(또는 LC/IC 보유) 시 32조합 전체 등장
+    // 초반에는 보유 장비(GC-MS/단순희석) 위주, 이후 위내용물 → 후반(또는 LC/IC 보유) 시 32조합 전체 등장
     const hasLleEquip = state.owned.includes('centrifuge') && state.owned.includes('nitrogen_evap');
     const hasAdvancedAnalyzers = state.owned.includes('ic') || state.owned.includes('lcms');
     let samplePool = hasLleEquip ? RUSH_SAMPLES.slice(0, 2) : RUSH_SAMPLES.slice(0, 1);
     let subPool = RUSH_SUBSTANCES.filter((s) => s.code === 'NIC' || s.code === 'MET');
 
-    if (hasAdvancedAnalyzers || elapsed >= 300) {
+    if (hasAdvancedAnalyzers || elapsed >= sp.fullPoolUnlockElapsedSec) {
       samplePool = RUSH_SAMPLES;
       subPool = RUSH_SUBSTANCES;
-    } else if (elapsed >= 180 || (state.completedCount || 0) >= 3) {
+    } else if (elapsed >= sp.midTierUnlockElapsedSec || (state.completedCount || 0) >= sp.midTierUnlockCompleted) {
       samplePool = RUSH_SAMPLES.slice(0, 2);
       subPool = RUSH_SUBSTANCES.filter((s) => s.code === 'NIC' || s.code === 'MET');
     }
@@ -298,9 +470,10 @@
     const sample = samplePool[Math.floor(Math.random() * samplePool.length)];
     const sub = subPool[Math.floor(Math.random() * subPool.length)];
     const proto = getProtocol(sample.id, sub.code);
-    const urgent = elapsed > 240 && Math.random() < 0.15;
-    const baseDeadline = sample.difficulty === 1 ? 240 : sample.difficulty === 2 ? 300 : 360;
-    const deadlineSec = urgent ? Math.round(baseDeadline * 0.75) : baseDeadline;
+    const urgent = elapsed > sp.urgentStartElapsedSec && Math.random() < sp.urgentChance;
+    const baseDeadline =
+      sample.difficulty === 1 ? dl.difficulty1Sec : sample.difficulty === 2 ? dl.difficulty2Sec : dl.difficulty3Sec;
+    const deadlineSec = urgent ? Math.round(baseDeadline * sp.urgentDeadlineMultiplier) : baseDeadline;
     const caseNo = state.nextCaseNo || 101;
     state.nextCaseNo = caseNo + 1;
 
@@ -316,7 +489,7 @@
       deadlineSec,
       remainingSec: deadlineSec,
       status: 'received', // received | observed | designed | sequenced | prepped | analyzing | ready_pickup | collected | completed | expired
-      reward: urgent ? sub.baseReward * 2 : sub.baseReward,
+      reward: urgent ? Math.round(sub.baseReward * sp.urgentRewardMultiplier) : sub.baseReward,
       urgent,
       createdAt: elapsed,
       machineId: null,
@@ -330,12 +503,35 @@
   }
 
   function applyReliability(state, delta, reason) {
-    const cur = typeof state.reliability === 'number' ? state.reliability : 90.0;
-    const next = Math.max(0, Math.min(100, Math.round((cur + delta) * 10) / 10));
+    const relCfg = getDifficulty().reliability;
+    const cur = typeof state.reliability === 'number' ? state.reliability : relCfg.initial;
+    const prevPeakRel = typeof state.peakReliability === 'number' ? state.peakReliability : cur;
+    const next = Math.max(0, Math.min(relCfg.max, Math.round((cur + delta) * 10) / 10));
     state.reliability = next;
-    if (state.mode === 'rush' && next <= 80.0 && !state.gameOver) {
+    state.peakReliability = Math.max(prevPeakRel, next);
+
+    const data = window.NFS.data;
+    if (data && data.getReliabilityTitle) {
+      const prevPeakTitle = data.getReliabilityTitle(prevPeakRel);
+      const nextPeakTitle = data.getReliabilityTitle(state.peakReliability);
+      if (data.unlockTitlesForReliability) {
+        data.unlockTitlesForReliability(next);
+      }
+      if (nextPeakTitle && (!prevPeakTitle || nextPeakTitle.minRel > prevPeakTitle.minRel)) {
+        if (window.NFS.audio && window.NFS.audio.fanfare) window.NFS.audio.fanfare();
+        if (window.NFS.ui && window.NFS.ui.toast) {
+          window.NFS.ui.toast(`${nextPeakTitle.icon} 칭호 획득! [${nextPeakTitle.name}] (신뢰도 ${next.toFixed(1)}% 달성!)`, 4500);
+        }
+        if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('nfs-title-unlocked', { detail: nextPeakTitle }));
+        }
+      }
+    }
+
+    if (state.mode === 'rush' && next <= relCfg.gameOverThreshold && !state.gameOver) {
       state.gameOver = true;
-      state.gameOverReason = reason || '신뢰도 80.0% 이하 하락으로 국과수 특별감사 업무정지';
+      state.gameOverReason =
+        reason || `신뢰도 ${relCfg.gameOverThreshold.toFixed(1)}% 이하 하락으로 국과수 특별감사 업무정지`;
     }
     return next;
   }
@@ -354,11 +550,13 @@
       return { ok: false, message: `이 배치는 ${batch.analyzerType.toUpperCase()} 전용입니다.` };
     }
 
+    const pt = getDifficulty().prepTiming;
     batches.splice(batchIdx, 1);
     machine.status = 'running';
     machine.currentBatch = batch;
     machine.elapsedSec = 0;
-    machine.totalSec = batch.totalSec || 12;
+    machine.totalSec = getMachineBatchDuration(machine, batch.totalSec || 12);
+    machine.faultCheckedForBatch = false;
 
     for (const c of state.cases || []) {
       if ((batch.caseIds || []).includes(c.id) && c.status !== 'completed') {
@@ -368,7 +566,7 @@
           wrongBuild: Boolean(batch.wrongBuild),
           lcmsNoFilter: Boolean(batch.lcmsNoFilter),
           missingQc: Boolean(batch.missingQc),
-          purityPct: batch.purityPct || 95,
+          purityPct: typeof batch.purityPct === 'number' ? batch.purityPct : pt.perfectPurity,
           analyzerType: batch.analyzerType,
           extraction: batch.extraction
         };
@@ -425,31 +623,69 @@
     const missingQc = Boolean(options.missingQc || meta.missingQc);
     const ratio = c.deadlineSec > 0 ? c.remainingSec / c.deadlineSec : 0;
 
-    let relDelta = 0.5;
+    const diff = getDifficulty();
+    const sc = diff.scoring;
+    const pt = diff.prepTiming;
+    const purityPct = typeof meta.purityPct === 'number' ? meta.purityPct : pt.perfectPurity;
+    const isLowPurity = purityPct < pt.lowPurityThreshold;
+
+    let relDelta = sc.onTimeRelDelta;
     let reward = c.reward || 35000000;
     let gradeLabel = '정시 완벽 처리';
+    const isOverdue = c.remainingSec <= 0;
 
     if (wrongBuild || lcmsNoFilter) {
-      relDelta = -6.0;
+      relDelta = sc.wrongBuildRelDelta;
       reward = 0;
       gradeLabel = lcmsNoFilter ? 'LC-MS/MS 미여과 오판' : '추출/장비 빌드 오판';
     } else if (typoCount > 0) {
-      relDelta = -(4.0 * typoCount);
-      reward = Math.round(reward * 0.5);
-      gradeLabel = `감정서 오타 ${typoCount}건 미수정`;
-    } else if (c.remainingSec <= 0) {
-      relDelta = -1.5;
-      reward = Math.round(reward * 0.5);
+      relDelta = sc.typoRelDeltaPerItem * typoCount;
+      reward = Math.round(reward * sc.typoRewardMultiplier);
+      const parts = [`감정서 오타 ${typoCount}건 미수정`];
+      if (isOverdue) {
+        relDelta = Math.round((relDelta + sc.overdueRelDelta) * 10) / 10;
+        reward = Math.round(reward * sc.overdueRewardMultiplier);
+        parts.push('납기 초과');
+      }
+      if (isLowPurity) {
+        relDelta = Math.round((relDelta + pt.lowPurityRelDelta) * 10) / 10;
+        reward = Math.round(reward * pt.lowPurityRewardMult);
+        parts.push(`저회수율 ${purityPct}%`);
+      }
+      gradeLabel = parts.join(' + ');
+    } else if (isLowPurity) {
+      if (isOverdue) {
+        relDelta = Math.round((sc.overdueRelDelta + pt.lowPurityRelDelta) * 10) / 10;
+        reward = Math.round(reward * sc.overdueRewardMultiplier * pt.lowPurityRewardMult);
+        gradeLabel = `지연 + 저회수율 (${purityPct}%)`;
+      } else {
+        relDelta = pt.lowPurityRelDelta;
+        reward = Math.round(reward * pt.lowPurityRewardMult);
+        gradeLabel = `저회수율 (${purityPct}%)`;
+      }
+    } else if (isOverdue) {
+      relDelta = sc.overdueRelDelta;
+      reward = Math.round(reward * sc.overdueRewardMultiplier);
       gradeLabel = '납기 초과 지연 제출';
-    } else if (ratio >= 0.4) {
-      relDelta = c.urgent ? 2.0 : 1.0;
-      reward = Math.round(reward * 1.3);
+    } else if (ratio >= sc.earlyThresholdRatio) {
+      relDelta = c.urgent ? sc.earlyUrgentRelDelta : sc.earlyRelDelta;
+      reward = Math.round(reward * sc.earlyRewardMultiplier);
       gradeLabel = '조기 완벽 처리';
     }
 
     if (missingQc && !(wrongBuild || lcmsNoFilter)) {
-      relDelta = Math.round((relDelta - 2.5) * 10) / 10;
+      relDelta = Math.round((relDelta + sc.missingQcRelDelta) * 10) / 10;
       gradeLabel += ' (QC 누락)';
+    }
+
+    if (!Array.isArray(state.unlockedCodex)) state.unlockedCodex = [];
+    if (wrongBuild || lcmsNoFilter) {
+      if (!state.unlockedCodex.includes('matrix_noise')) state.unlockedCodex.push('matrix_noise');
+    } else if (c.substanceCode === 'NIC') {
+      if (!state.unlockedCodex.includes('nicotine')) state.unlockedCodex.push('nicotine');
+      if (c.sampleType === 'blood' && !state.unlockedCodex.includes('cotinine')) {
+        state.unlockedCodex.push('cotinine');
+      }
     }
 
     state.budget += reward;
@@ -460,30 +696,148 @@
     );
     getCasesPerHour(state);
 
-    return { ok: true, gradeLabel, relDelta, reward };
+    return { ok: true, gradeLabel, relDelta, reward, purityPct, isLowPurity };
+  }
+
+  function maybeTriggerMachineFault(state, machine, diff) {
+    const fCfg = diff.faults;
+    if (!fCfg || !fCfg.enabled) return false;
+    if (machine.faultCheckedForBatch) return false;
+    machine.faultCheckedForBatch = true;
+
+    if ((state.rushElapsedSec || 0) < (fCfg.gracePeriodSec || 0)) return false;
+    if ((machine.faultCooldownSec || 0) > 0) return false;
+
+    const faultedCount = (state.machines || []).filter(
+      (m) => m.status === 'fault' || m.status === 'repairing'
+    ).length;
+    if (faultedCount >= (fCfg.maxConcurrent || 1)) return false;
+
+    const batch = machine.currentBatch || {};
+    const pt = diff.prepTiming;
+    const purity = typeof batch.purityPct === 'number' ? batch.purityPct : pt.perfectPurity;
+    let chance = fCfg.chancePerRun || 0;
+    if (purity < pt.lowPurityThreshold) chance += fCfg.lowPurityBonusChance || 0;
+    if (batch.lcmsNoFilter) chance += fCfg.noFilterBonusChance || 0;
+
+    if (Math.random() >= chance) return false;
+
+    const catalog =
+      window.NFS.data && window.NFS.data.getMachineFaultCatalog
+        ? window.NFS.data.getMachineFaultCatalog(machine.typeId)
+        : (window.NFS.data && window.NFS.data.GCMS_FAULTS) || [];
+    if (!catalog.length) return false;
+
+    const picked = catalog[Math.floor(Math.random() * catalog.length)];
+    machine.status = 'fault';
+    machine.fault = { ...picked };
+    machine.fixRetryDelaySec = 0;
+    return true;
+  }
+
+  function repairMachineDirect(state, machineId, fixId) {
+    const { formatKRW } = window.NFS.data;
+    const fCfg = getDifficulty().faults;
+    const machine = (state.machines || []).find((m) => m.id === machineId);
+    if (!machine || machine.status !== 'fault' || !machine.fault) {
+      return { ok: false, message: '수리가 필요한 고장 상태가 아닙니다.' };
+    }
+    if ((machine.fixRetryDelaySec || 0) > 0) {
+      return { ok: false, message: `재정비 대기 중입니다 (${Math.ceil(machine.fixRetryDelaySec)}초 남음).` };
+    }
+    const cost = fCfg.directFixCost || 0;
+    if ((state.budget || 0) < cost) {
+      return { ok: false, message: `예산이 부족합니다! (소모품비 ${formatKRW(cost)})` };
+    }
+
+    state.budget -= cost;
+    if (fixId === machine.fault.fixId) {
+      const fixedSymptom = machine.fault.symptom;
+      machine.fault = null;
+      machine.fixRetryDelaySec = 0;
+      machine.faultCooldownSec = fCfg.cooldownSec || 90;
+      machine.status = machine.currentBatch && machine.totalSec > 0 && machine.elapsedSec < machine.totalSec ? 'running' : 'idle';
+      return {
+        ok: true,
+        fixed: true,
+        message: `🔧 [${machine.name}] ${fixedSymptom} 직접 수리 완료! (${cost > 0 ? `${formatKRW(cost)} 소모` : '무료'})`
+      };
+    }
+
+    machine.fixRetryDelaySec = fCfg.wrongFixPenaltySec || 5;
+    return {
+      ok: true,
+      fixed: false,
+      message: `❌ 오조치! 증상과 맞지 않습니다. (소모품비 ${formatKRW(cost)} 손실 · ${machine.fixRetryDelaySec}초 후 재시도 가능)`
+    };
+  }
+
+  function callEngineerForMachine(state, machineId) {
+    const { formatKRW } = window.NFS.data;
+    const fCfg = getDifficulty().faults;
+    const machine = (state.machines || []).find((m) => m.id === machineId);
+    if (!machine || machine.status !== 'fault') {
+      return { ok: false, message: '고장 정지된 장비만 엔지니어를 호출할 수 있습니다.' };
+    }
+    const cost = fCfg.engineerCallCost || 0;
+    if ((state.budget || 0) < cost) {
+      return { ok: false, message: `예산이 부족합니다! (출장비 ${formatKRW(cost)})` };
+    }
+
+    state.budget -= cost;
+    machine.status = 'repairing';
+    machine.repairSec = fCfg.engineerRepairSec || 60;
+    machine.fixRetryDelaySec = 0;
+    return {
+      ok: true,
+      message: `📞 [${machine.name}] 엔지니어 호출 완료! (${formatKRW(cost)} · ${machine.repairSec}초 후 복구)`
+    };
+  }
+
+  function emergencyRepairMachine(state, machineId) {
+    const fCfg = getDifficulty().faults;
+    const machine = (state.machines || []).find((m) => m.id === machineId);
+    if (!machine || machine.status !== 'fault') {
+      return { ok: false, message: '고장 정지된 장비만 응급 복구를 진행할 수 있습니다.' };
+    }
+    const minCost = fCfg.directFixCost || 0;
+    if ((state.budget || 0) >= minCost) {
+      return { ok: false, message: '보유 예산이 충분하므로 일반 메인터넌스 또는 엔지니어를 이용하세요.' };
+    }
+    const sec = Math.max(20, Math.round((fCfg.engineerRepairSec || 60) * 0.75));
+    machine.status = 'repairing';
+    machine.repairSec = sec;
+    machine.fixRetryDelaySec = 0;
+    return {
+      ok: true,
+      repairSec: sec,
+      message: `🆘 [${machine.name}] 예비 부품 응급 자체 복구 시작! (무료 · ${sec}초 후 복구)`
+    };
   }
 
   function tick(state, dtSec, hooks = {}) {
     if (!state || state.mode !== 'rush' || state.gameOver) return;
+    const diff = getDifficulty();
     const dt = Math.max(0, Math.min(0.25, dtSec));
     state.rushElapsedSec = (state.rushElapsedSec || 0) + dt;
 
     // 1. 냉장고 포화 체크
-    const saturated = (state.fridgeUsed || 0) >= (state.fridgeMax || 12);
+    const saturated = (state.fridgeUsed || 0) >= (state.fridgeMax || diff.infra.initialFridgeMax);
     if (saturated) {
       state.fridgePenaltyTimer = (state.fridgePenaltyTimer || 0) + dt;
-      if (state.fridgePenaltyTimer >= 10) {
-        state.fridgePenaltyTimer -= 10;
-        applyReliability(state, -0.5, '증거물 냉장고 포화 방치');
-        if (hooks.onToast) hooks.onToast('🧊 냉장고 포화! 신뢰도 -0.5% (증설 필요)');
+      const penInterval = Math.max(1, diff.infra.fridgePenaltyIntervalSec || 10);
+      if (state.fridgePenaltyTimer >= penInterval) {
+        state.fridgePenaltyTimer -= penInterval;
+        applyReliability(state, diff.infra.fridgePenaltyDelta, '증거물 냉장고 포화 방치');
+        if (hooks.onToast) hooks.onToast(`🧊 냉장고 포화! 신뢰도 ${diff.infra.fridgePenaltyDelta}% (증설 필요)`);
       }
     } else {
       state.fridgePenaltyTimer = 0;
       const activeCases = (state.cases || []).filter((c) => c.status !== 'completed');
       state.spawnCooldown = (state.spawnCooldown || 0) - dt;
-      if (state.spawnCooldown <= 0 && activeCases.length < 6) {
+      if (state.spawnCooldown <= 0 && activeCases.length < diff.spawn.maxActiveCases) {
         const created = spawnCase(state);
-        const interval = Math.max(28, 55 - Math.floor((state.rushElapsedSec || 0) / 90) * 3);
+        const interval = computeSpawnInterval(state.rushElapsedSec || 0);
         state.spawnCooldown = interval;
         if (hooks.onSpawn) hooks.onSpawn(created);
       }
@@ -500,10 +854,19 @@
       }
     }
 
-    // 3. 분석 장비 실시간 진행 & 수리 타이머
+    // 3. 분석 장비 실시간 진행 & 고장/수리 타이머
     for (const m of state.machines || []) {
+      if ((m.faultCooldownSec || 0) > 0) {
+        m.faultCooldownSec = Math.max(0, m.faultCooldownSec - dt);
+      }
       if (m.status === 'running') {
         m.elapsedSec += dt;
+        if (m.totalSec > 0 && m.elapsedSec >= m.totalSec * 0.5 && !m.faultCheckedForBatch) {
+          if (maybeTriggerMachineFault(state, m, diff)) {
+            if (hooks.onMachineFault) hooks.onMachineFault(m);
+            continue;
+          }
+        }
         if (m.elapsedSec >= m.totalSec) {
           m.elapsedSec = m.totalSec;
           m.status = 'ready_pickup';
@@ -515,12 +878,18 @@
           }
           if (hooks.onMachineReady) hooks.onMachineReady(m);
         }
+      } else if (m.status === 'fault') {
+        if ((m.fixRetryDelaySec || 0) > 0) {
+          m.fixRetryDelaySec = Math.max(0, m.fixRetryDelaySec - dt);
+        }
       } else if (m.status === 'repairing') {
         m.repairSec -= dt;
         if (m.repairSec <= 0) {
           m.repairSec = 0;
-          m.status = 'idle';
           m.fault = null;
+          m.fixRetryDelaySec = 0;
+          m.faultCooldownSec = diff.faults.cooldownSec || 90;
+          m.status = m.currentBatch && m.totalSec > 0 && m.elapsedSec < m.totalSec ? 'running' : 'idle';
           if (hooks.onToast) hooks.onToast(`🔧 [${m.name}] 엔지니어 수리 완료!`);
         }
       }
@@ -628,6 +997,8 @@
   }
 
   window.NFS.tycoon = {
+    getDifficulty,
+    computeSpawnInterval,
     createRushDefaults,
     createDefaultWorkbenches,
     enterRushMode,
@@ -640,6 +1011,13 @@
     getEmptyMachineSlot,
     getEmptyWorkbenchSlot,
     buyAnalyzer,
+    MAX_MACHINE_LEVEL,
+    getMachineLevel,
+    getMachineSpeedMultiplier,
+    getMachineCycleSec,
+    getMachineBatchDuration,
+    getMachineUpgradeCost,
+    upgradeMachine,
     buyFacility,
     spawnCase,
     PROTOCOL_HINT_LIMIT,
@@ -648,6 +1026,10 @@
     injectBatchToMachine,
     collectMachineResult,
     completeCaseReport,
+    maybeTriggerMachineFault,
+    repairMachineDirect,
+    callEngineerForMachine,
+    emergencyRepairMachine,
     tick
   };
 })();

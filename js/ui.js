@@ -23,20 +23,27 @@
       this.onDialogueComplete = null;
       this.modalOpen = false;
       this.modalLocked = false;
+      this.modalToken = 0;
       this.lastDockHtml = '';
       this.dockEnterRushCb = null;
       this.onStateChange = null;
       this.activeIntervals = [];
+      this.activeCleanups = [];
       this.resetAIHistory();
 
       this.bindBaseEvents();
     }
 
     resetAIHistory() {
+      const greeting = window.NFS.data && window.NFS.data.applyAnalystName
+        ? window.NFS.data.applyAnalystName(
+            '안녕하세요, 김동훈 감정관님! **Gemini 약독물 분석 AI**입니다.\n니코틴 살인사건 시료 분석 방법이나 추출법, 코티닌 감별, 필요 장비에 대해 무엇이든 물어보세요.'
+          )
+        : '안녕하세요, 김동훈 감정관님! **Gemini 약독물 분석 AI**입니다.\n니코틴 살인사건 시료 분석 방법이나 추출법, 코티닌 감별, 필요 장비에 대해 무엇이든 물어보세요.';
       this.aiHistory = [
         {
           role: 'bot',
-          text: '안녕하세요, 김동훈 감정관님! **Gemini 약독물 분석 AI**입니다.\n니코틴 살인사건 시료 분석 방법이나 추출법, 코티닌 감별, 필요 장비에 대해 무엇이든 물어보세요.'
+          text: greeting
         }
       ];
     }
@@ -46,9 +53,19 @@
       return id;
     }
 
+    registerCleanup(fn) {
+      if (typeof fn === 'function') this.activeCleanups.push(fn);
+      return fn;
+    }
+
     clearActiveIntervals() {
       while (this.activeIntervals.length > 0) {
         clearInterval(this.activeIntervals.pop());
+      }
+      while (this.activeCleanups.length > 0) {
+        try {
+          this.activeCleanups.pop()();
+        } catch (err) {}
       }
     }
 
@@ -188,7 +205,7 @@
       if (tip) tip.classList.add('hidden');
     }
 
-    toast(message) {
+    toast(message, durationMs = 3000) {
       const container = document.getElementById('toast-container');
       if (!container) return;
       const el = document.createElement('div');
@@ -197,7 +214,7 @@
       container.appendChild(el);
       setTimeout(() => {
         el.remove();
-      }, 3000);
+      }, durationMs);
     }
 
     updateHUD(state) {
@@ -212,6 +229,20 @@
       const hudPower = document.getElementById('hud-power');
       const hudFridge = document.getElementById('hud-fridge');
       const hudRate = document.getElementById('hud-rate');
+      const hudTitle = document.getElementById('hud-title-badge');
+      const hudTime = document.getElementById('hud-game-time');
+
+      if (hudTime) {
+        const secRaw = state.mode === 'rush' ? state.rushElapsedSec || 0 : state.tutorialElapsedSec || 0;
+        const totalSec = Math.max(0, Math.floor(secRaw));
+        const hrs = Math.floor(totalSec / 3600);
+        const mins = Math.floor((totalSec % 3600) / 60);
+        const secs = totalSec % 60;
+        const mm = String(mins).padStart(2, '0');
+        const ss = String(secs).padStart(2, '0');
+        hudTime.textContent = hrs > 0 ? `🕒 ${hrs}:${mm}:${ss}` : `🕒 ${mm}:${ss}`;
+        hudTime.title = state.mode === 'rush' ? '본편 러시 생존 시간' : '튜토리얼 진행 시간';
+      }
 
       const locNames = {
         office: '📍 사무실',
@@ -227,6 +258,24 @@
       if (hudPower) hudPower.classList.toggle('hidden', !isRush);
       if (hudFridge) hudFridge.classList.toggle('hidden', !isRush);
       if (hudRate) hudRate.classList.toggle('hidden', !isRush);
+      if (hudTitle) {
+        const peakRel = Math.max(
+          typeof state.peakReliability === 'number' ? state.peakReliability : state.reliability ?? 90.0,
+          state.reliability ?? 0
+        );
+        const curTitle =
+          isRush && window.NFS.data && window.NFS.data.getReliabilityTitle
+            ? window.NFS.data.getReliabilityTitle(peakRel)
+            : null;
+        if (curTitle) {
+          hudTitle.textContent = `${curTitle.icon} ${curTitle.name}`;
+          hudTitle.className = `hud-badge title-badge-pill tier-${curTitle.tier}`;
+          hudTitle.title = `신뢰도 ${curTitle.minRel}% 달성 칭호 (유지)`;
+        } else {
+          hudTitle.textContent = '';
+          hudTitle.className = 'hud-badge title-badge-pill hidden';
+        }
+      }
       if (hudQuest) hudQuest.classList.toggle('hidden', isRush);
 
       if (isRush && tycoon) {
@@ -410,7 +459,11 @@
                     return `
                       <div class="dock-card ${m.status === 'ready_pickup' ? 'ready' : ''}">
                         <div class="dock-card-top">
-                          <span>${escapeHtml(m.name)}</span>
+                          <span>${escapeHtml(m.name)}${
+                            window.NFS.tycoon && window.NFS.tycoon.getMachineLevel(m) > 1
+                              ? ` <span style="color:#fde047;">Lv.${window.NFS.tycoon.getMachineLevel(m)}</span>`
+                              : ''
+                          }</span>
                           <span style="color:${
                             m.status === 'ready_pickup' ? '#fde047' : m.status === 'fault' ? '#f87171' : '#4ade80'
                           };">${stLabel}</span>
@@ -451,11 +504,16 @@
         return '사무실 경찰관에게 니코틴 감정 결과 보고하기!';
       }
       if (!state.flags.quest2Done) {
-        if (state.flags.bloodAnalyzed) return '사무실 경찰관에게 혈액 정량 결과 보고 & 알리바이 반박하기!';
-        return '[추가 의뢰 #2] 혈액 시료 LLE 분석 (원심분리기+질소농축기)';
+        if (state.flags.gastricAnalyzed) return '사무실 경찰관에게 위 내용물 감식 결과 보고하기!';
+        if (!state.owned.includes('centrifuge')) return '[추가 의뢰 #2] PC 장비몰에서 원심분리기 구입하기';
+        return '[추가 의뢰 #2] 실험대에서 위 내용물 시료 LLE 전처리 후 GC-MS 분석';
       }
       if (!state.flags.quest3Done) {
-        return '[최종 감식 #3] 위 내용물 SPE 분석 (고급시약+고급재료)';
+        if (state.flags.bloodAnalyzed) return '[최종 감식 #3] 사무실 경찰관에게 혈액 감식 결과 보고 및 알리바이 반박하기!';
+        if (!state.owned.includes('adv_reagent') || !state.owned.includes('adv_supply') || !state.owned.includes('nitrogen_evap')) {
+          return '[최종 감식 #3] 고급시약·고급재료 및 질소농축기 구입하기';
+        }
+        return '[최종 감식 #3] 혈액 시료 SPE + 질소농축 분석 후 GC-MS 실행';
       }
       return '모든 니코틴 살인사건 감정 의뢰 완수! (명예의 벽 & 도감 확인)';
     }
@@ -472,6 +530,19 @@
       return !document.getElementById('dialogue-box').classList.contains('hidden');
     }
 
+    closeDialogue() {
+      if (this.typingTimer) {
+        clearInterval(this.typingTimer);
+        this.typingTimer = null;
+      }
+      this.isTyping = false;
+      this.dialogueQueue = [];
+      this.currentLine = null;
+      this.onDialogueComplete = null;
+      const box = document.getElementById('dialogue-box');
+      if (box) box.classList.add('hidden');
+    }
+
     showNextLine() {
       if (this.typingTimer) {
         clearInterval(this.typingTimer);
@@ -486,7 +557,14 @@
         return;
       }
 
-      this.currentLine = this.dialogueQueue.shift();
+      const rawLine = this.dialogueQueue.shift();
+      const applyName = (t) =>
+        window.NFS.data && window.NFS.data.applyAnalystName ? window.NFS.data.applyAnalystName(t) : String(t || '');
+      this.currentLine = {
+        ...rawLine,
+        speakerName: rawLine.speakerName ? applyName(rawLine.speakerName) : rawLine.speakerName,
+        text: rawLine.text ? applyName(rawLine.text) : rawLine.text
+      };
       const speakerEl = document.getElementById('dialogue-speaker');
       const textEl = document.getElementById('dialogue-text');
       const choicesEl = document.getElementById('dialogue-choices');
@@ -562,6 +640,7 @@
 
     /* ================= 모달 공통 ================= */
     openModal(title, renderFn) {
+      this.modalToken += 1;
       this.clearActiveIntervals();
       this.hideTooltip();
       this.modalLocked = false;
@@ -577,6 +656,7 @@
 
     closeModal(force = false) {
       if (this.modalLocked && !force) return;
+      this.modalToken += 1;
       this.clearActiveIntervals();
       this.hideTooltip();
       this.modalLocked = false;
@@ -716,7 +796,11 @@
                               ? `<div style="font-weight:900;color:#ffd447;margin-bottom:6px;">📌 ${escapeHtml(m.title || '')}</div>${renderProtocolMatrixTable()}`
                               : m.diagramOnly && m.visualFlows
                               ? `<div style="font-weight:900;color:#ffd447;margin-bottom:6px;">📌 ${escapeHtml(m.title || '')}</div>${renderVisualFlows(m.visualFlows)}`
-                              : `${renderVisualFlows(m.visualFlows)}<div>${formatRichText(m.text)}</div>`
+                              : `${renderVisualFlows(m.visualFlows)}<div>${formatRichText(
+                                  window.NFS.data && window.NFS.data.applyAnalystName
+                                    ? window.NFS.data.applyAnalystName(m.text)
+                                    : m.text
+                                )}</div>`
                           }</div>`
                         : `<div class="ai-msg user">${escapeHtml(m.text)}</div>`
                     )
@@ -752,7 +836,7 @@
               if (!qText.trim()) return;
               this.aiHistory.push({ role: 'user', text: qText.trim() });
               const reply = queryGeminiAI(qText);
-              const useDiagramOnly = isRush && Array.isArray(reply.visualFlows) && reply.visualFlows.length > 0;
+              const useDiagramOnly = isRush && !reply.keepBodyInRush && Array.isArray(reply.visualFlows) && reply.visualFlows.length > 0;
               this.aiHistory.push({
                 role: 'bot',
                 title: reply.title,
@@ -793,6 +877,8 @@
               observed: '성상관찰 완료',
               designed: '디자인 완료',
               sequenced: '시퀀스 완료',
+              prepping: '전처리 진행 중',
+              prep_ready: '! 실험대 시료 회수 필요',
               prepped: '전처리 완료 (장비 주입 대기)',
               analyzing: '장비 분석 중',
               ready_pickup: '! 장비에서 결과 회수 필요',
@@ -871,7 +957,7 @@
 
             this.registerInterval(
               setInterval(() => {
-                if (!this.modalOpen || activeTab !== 'nfis') return;
+                if (!this.modalOpen || activeTab !== 'nfis' || (window.NFS.engine && window.NFS.engine.paused)) return;
                 const curList = (state.cases || []).slice().reverse();
                 const curSig = curList.map((x) => `${x.id}:${x.status}`).join('|');
                 if (curSig !== snapshotSig) {
@@ -897,10 +983,11 @@
               const usedKw = tycoon.getPowerUsed(state);
               const maxKw = state.powerMax || 6;
               const freeSlot = tycoon.getEmptyMachineSlot(state);
+              const hasLab2 = (state.roomsUnlocked || []).includes('lab2');
               body.innerHTML = `
                 <div style="font-size:12px;color:#93c5fd;margin-bottom:8px;">
                   ⚡ 가용 전력: <strong>${usedKw}/${maxKw} kW</strong> &nbsp;|&nbsp;
-                  슬롯 상태: <strong>${freeSlot ? freeSlot.label : '빈 슬롯 없음 (2실험실 증축 필요)'}</strong>
+                  슬롯 상태: <strong>${freeSlot ? freeSlot.label : hasLab2 ? '빈 슬롯 없음 (모든 7슬롯 설치 완료)' : '빈 슬롯 없음 (2실험실 증축 필요)'}</strong>
                 </div>
                 <div class="shop-icon-grid">
                   ${ANALYZER_TYPES.map((item) => {
@@ -1142,17 +1229,56 @@
         return;
       }
 
-      this.openModal(`🔬 ${machine.name} 워크스테이션`, (root) => {
+      const tycoon = window.NFS.tycoon;
+      const { ANALYZER_TYPES, getMachineFaultCatalog, formatKRW } = window.NFS.data;
+      const fCfg = tycoon.getDifficulty ? tycoon.getDifficulty().faults : {
+        directFixCost: 5000000,
+        engineerCallCost: 10000000,
+        engineerRepairSec: 60
+      };
+
+      this.openModal(`🔬 ${machine.name} (Lv.${tycoon.getMachineLevel(machine)}) 워크스테이션`, (root) => {
         const render = () => {
           this.clearActiveIntervals();
+          const lv = tycoon.getMachineLevel(machine);
+          const maxLv = tycoon.MAX_MACHINE_LEVEL || 5;
+          const typeMeta = ANALYZER_TYPES.find((x) => x.id === machine.typeId);
+          const baseCycle = typeMeta ? typeMeta.cycleSec : 12;
+          const curCycle = tycoon.getMachineCycleSec(machine);
+          const curReductionPct = Math.round((1 - tycoon.getMachineSpeedMultiplier(lv)) * 1000) / 10;
+          const nextCost = tycoon.getMachineUpgradeCost(machine);
+          const nextCycle = lv < maxLv ? Math.round(baseCycle * tycoon.getMachineSpeedMultiplier(lv + 1) * 10) / 10 : curCycle;
+          const nextReductionPct =
+            lv < maxLv ? Math.round((1 - tycoon.getMachineSpeedMultiplier(lv + 1)) * 1000) / 10 : curReductionPct;
+          const isFaulted = machine.status === 'fault' || machine.status === 'repairing';
+          const titleEl = document.getElementById('modal-title');
+          if (titleEl) titleEl.textContent = `🔬 ${machine.name} (Lv.${lv}) 워크스테이션`;
+
           const pct = machine.totalSec > 0 ? Math.min(100, Math.round((machine.elapsedSec / machine.totalSec) * 100)) : 0;
           const allBatches = state.preparedBatches || [];
           const matchingBatches = allBatches.filter((b) => b.analyzerType === machine.typeId);
+          const levelBars = Array.from({ length: maxLv }, (_, idx) => {
+            const filled = idx < lv;
+            return `<span style="display:inline-block;width:16px;height:8px;border-radius:2px;background:${
+              filled ? (lv >= maxLv ? '#facc15' : '#38bdf8') : '#334155'
+            };border:1px solid ${filled ? '#f8fafc' : '#475569'};"></span>`;
+          }).join('');
 
           root.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:12px;font-size:13px;">
               <div style="background:#18233b;padding:12px;border-radius:5px;border:1px solid #3f578a;">
-                <div><strong>장비명:</strong> ${escapeHtml(machine.name)} (${escapeHtml(machine.typeId.toUpperCase())})</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div><strong>장비명:</strong> ${escapeHtml(machine.name)} (${escapeHtml(machine.typeId.toUpperCase())})</div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span style="font-weight:900;color:${lv >= maxLv ? '#fde047' : '#7dd3fc'};">Lv.${lv}/${maxLv}</span>
+                    <span style="display:inline-flex;gap:3px;">${levelBars}</span>
+                  </div>
+                </div>
+                <div style="margin-top:4px;font-size:12px;color:#cbd5e1;">
+                  <strong>분석 속도:</strong> 주입당 <strong style="color:#4ade80;">${curCycle}초</strong>${
+                    lv > 1 ? ` <span style="color:#fde047;">(기본 ${baseCycle}초 대비 -${curReductionPct}%)</span>` : ''
+                  }
+                </div>
                 <div style="margin-top:4px;"><strong>현재 상태:</strong> ${
                   machine.status === 'ready_pickup'
                     ? '<span style="color:#fde047;font-weight:800;">! 분석 완료 — 결과 회수 대기</span>'
@@ -1161,7 +1287,7 @@
                         Math.max(0, machine.totalSec - machine.elapsedSec)
                       )}초 남음)</span>`
                     : machine.status === 'fault'
-                    ? '<span style="color:#f87171;font-weight:800;">🔧 고장 정지</span>'
+                    ? `<span style="color:#f87171;font-weight:800;">🔧 고장 정지 (${escapeHtml((machine.fault && machine.fault.symptom) || '점검 필요')})</span>`
                     : machine.status === 'repairing'
                     ? `<span style="color:#93c5fd;" id="machine-repair-status">📞 엔지니어 수리 중 (${Math.ceil(machine.repairSec)}초 남음)</span>`
                     : '<span style="color:#4ade80;font-weight:800;">대기 중 (전처리 배치 주입 가능)</span>'
@@ -1172,6 +1298,75 @@
                     : ''
                 }
               </div>
+
+              <div style="background:#101829;border:1px solid ${lv >= maxLv ? '#eab308' : '#334770'};border-radius:5px;padding:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                  <span style="font-weight:800;color:${lv >= maxLv ? '#fde047' : '#7dd3fc'};">⬆ 장비 업그레이드 (Lv.${lv} / ${maxLv})</span>
+                  <span style="font-size:11.5px;color:#cbd5e1;">보유 예산: <strong style="color:#ffd447;">${formatKRW(state.budget)}</strong></span>
+                </div>
+                ${
+                  lv >= maxLv
+                    ? `<div style="font-size:12px;color:#fde047;font-weight:700;">
+                        ⭐ 최고 레벨(Lv.5 MAX) 달성 — 분석 시간 50% 단축 적용 중 (주입당 ${curCycle}초)
+                      </div>`
+                    : `<div style="font-size:12px;color:#cbd5e1;line-height:1.5;margin-bottom:8px;">
+                        Lv.${lv} → <strong style="color:#4ade80;">Lv.${lv + 1}</strong>: 주입당 <strong>${curCycle}초 → ${nextCycle}초</strong> (-${nextReductionPct}%)<br/>
+                        <span style="font-size:11px;color:#94a3b8;">💡 최고 레벨(Lv.5) 달성 시 기본 분석 시간(${baseCycle}초)의 절반(${Math.round(baseCycle * 0.5 * 10) / 10}초)으로 단축됩니다.</span>
+                      </div>
+                      <button class="pixel-btn ${state.budget >= nextCost && !isFaulted ? 'primary' : ''}" id="btn-upgrade-machine" ${
+                        state.budget < nextCost || isFaulted ? 'disabled' : ''
+                      }>
+                        ⬆ Lv.${lv + 1} 레벨업 (${formatKRW(nextCost)})
+                      </button>`
+                }
+              </div>
+
+              ${
+                machine.status === 'fault' && machine.fault
+                  ? (() => {
+                      const faultCatalog = getMachineFaultCatalog ? getMachineFaultCatalog(machine.typeId) : [];
+                      const retrySec = Math.ceil(Math.max(0, machine.fixRetryDelaySec || 0));
+                      const fixCost = fCfg.directFixCost || 0;
+                      const engCost = fCfg.engineerCallCost || 0;
+                      const engSec = fCfg.engineerRepairSec || 60;
+                      return `
+                <div style="background:#2a1215;border:2px solid #ef4444;border-radius:5px;padding:10px;display:flex;flex-direction:column;gap:8px;">
+                  <div style="font-weight:900;color:#fca5a5;">🚨 장비 고장 발생: ${escapeHtml(machine.fault.symptom)}</div>
+                  <div style="font-size:12px;color:#fecaca;line-height:1.45;">${escapeHtml(machine.fault.desc || '')}</div>
+                  <div style="font-size:11px;color:#fde047;">💡 올바른 메인터넌스를 선택하면 즉시 복구(재개)됩니다. (사무실 PC AI에서 '${escapeHtml(machine.typeId.toUpperCase())} 고장' 검색)</div>
+                  ${
+                    retrySec > 0
+                      ? `<div style="font-size:11.5px;color:#fb923c;font-weight:800;" id="machine-fault-wait">⏳ 오조치 재정비 대기 중... (${retrySec}초 남음)</div>`
+                      : ''
+                  }
+                  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;">
+                    ${faultCatalog
+                      .map(
+                        (fc) => `
+                      <button class="pixel-btn small primary btn-machine-fix" data-fix-id="${fc.fixId}" ${
+                          retrySec > 0 || state.budget < fixCost ? 'disabled' : ''
+                        }>
+                        🔧 ${escapeHtml(fc.fixName)} (${formatKRW(fixCost)})
+                      </button>
+                    `
+                      )
+                      .join('')}
+                  </div>
+                  <button class="pixel-btn small" id="btn-machine-engineer" ${state.budget < engCost ? 'disabled' : ''}>
+                    📞 엔지니어 호출 (${formatKRW(engCost)} · ${engSec}초 소요)
+                  </button>
+                  ${
+                    state.budget < fixCost
+                      ? `<button class="pixel-btn small success" id="btn-machine-emergency">
+                          🆘 예산 부족 긴급 자체 복구 (무료 · ${Math.max(20, Math.round(engSec * 0.75))}초 소요)
+                        </button>`
+                      : ''
+                  }
+                </div>
+              `;
+                    })()
+                  : ''
+              }
 
               ${
                 machine.status === 'idle'
@@ -1189,17 +1384,20 @@
                           }
                         </div>`
                       : matchingBatches
-                          .map(
-                            (b) => `
+                          .map((b) => {
+                            const actualSec = tycoon.getMachineBatchDuration(machine, b.totalSec);
+                            return `
                           <div style="background:#18233b;border:1px solid #41598c;border-radius:4px;padding:8px 10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                             <div>
                               <div style="font-weight:800;color:#f8fafc;">${escapeHtml(b.caseLabels.join(', '))}</div>
-                              <div style="font-size:11px;color:#cbd5e1;">${escapeHtml(b.summaryLabel)} · 예상 ${b.totalSec}초</div>
+                              <div style="font-size:11px;color:#cbd5e1;">${escapeHtml(b.summaryLabel)} · 예상 ${actualSec}초${
+                              lv > 1 ? ` <span style="color:#94a3b8;">(기본 ${b.totalSec}초)</span>` : ''
+                            }</div>
                             </div>
                             <button class="pixel-btn primary small btn-inject-batch" data-bid="${b.id}">💉 주입 및 분석 시작</button>
                           </div>
-                        `
-                          )
+                        `;
+                          })
                           .join('')
                   }
                 </div>
@@ -1214,6 +1412,73 @@
               }
             </div>
           `;
+
+          const upgradeBtn = root.querySelector('#btn-upgrade-machine');
+          if (upgradeBtn) {
+            upgradeBtn.addEventListener('click', () => {
+              const res = tycoon.upgradeMachine(state, machine.id);
+              if (res.ok) {
+                window.NFS.audio.confirm();
+                this.toast(res.message);
+                this.updateHUD(state);
+                if (this.onStateChange) this.onStateChange();
+                render();
+              } else {
+                window.NFS.audio.error();
+                this.toast(`❌ ${res.message}`);
+              }
+            });
+          }
+
+          root.querySelectorAll('.btn-machine-fix').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const res = tycoon.repairMachineDirect(state, machine.id, btn.dataset.fixId);
+              if (res.ok && res.fixed) {
+                window.NFS.audio.fanfare();
+                this.toast(res.message);
+              } else {
+                window.NFS.audio.error();
+                this.toast(res.message, 4000);
+              }
+              this.updateHUD(state);
+              if (this.onStateChange) this.onStateChange();
+              render();
+            });
+          });
+
+          const engBtn = root.querySelector('#btn-machine-engineer');
+          if (engBtn) {
+            engBtn.addEventListener('click', () => {
+              const res = tycoon.callEngineerForMachine(state, machine.id);
+              if (res.ok) {
+                window.NFS.audio.confirm();
+                this.toast(res.message);
+                this.updateHUD(state);
+                if (this.onStateChange) this.onStateChange();
+                render();
+              } else {
+                window.NFS.audio.error();
+                this.toast(`❌ ${res.message}`);
+              }
+            });
+          }
+
+          const emergBtn = root.querySelector('#btn-machine-emergency');
+          if (emergBtn) {
+            emergBtn.addEventListener('click', () => {
+              const res = tycoon.emergencyRepairMachine(state, machine.id);
+              if (res.ok) {
+                window.NFS.audio.confirm();
+                this.toast(res.message);
+                this.updateHUD(state);
+                if (this.onStateChange) this.onStateChange();
+                render();
+              } else {
+                window.NFS.audio.error();
+                this.toast(`❌ ${res.message}`);
+              }
+            });
+          }
 
           root.querySelectorAll('.btn-inject-batch').forEach((btn) => {
             btn.addEventListener('click', () => {
@@ -1241,12 +1506,14 @@
             });
           }
 
-          if (machine.status === 'running' || machine.status === 'repairing') {
+          if (machine.status === 'running' || machine.status === 'repairing' || machine.status === 'fault') {
             let lastStatus = machine.status;
+            let lastRetryLocked = (machine.fixRetryDelaySec || 0) > 0;
             this.registerInterval(
               setInterval(() => {
-                if (!this.modalOpen) return;
-                if (machine.status !== lastStatus) {
+                if (!this.modalOpen || (window.NFS.engine && window.NFS.engine.paused)) return;
+                const retryLocked = (machine.fixRetryDelaySec || 0) > 0;
+                if (machine.status !== lastStatus || retryLocked !== lastRetryLocked) {
                   render();
                   return;
                 }
@@ -1259,6 +1526,11 @@
                 } else if (machine.status === 'repairing') {
                   const repEl = root.querySelector('#machine-repair-status');
                   if (repEl) repEl.textContent = `📞 엔지니어 수리 중 (${Math.ceil(Math.max(0, machine.repairSec))}초 남음)`;
+                } else if (machine.status === 'fault') {
+                  const waitEl = root.querySelector('#machine-fault-wait');
+                  if (waitEl) {
+                    waitEl.textContent = `⏳ 오조치 재정비 대기 중... (${Math.ceil(Math.max(0, machine.fixRetryDelaySec || 0))}초 남음)`;
+                  }
                 }
               }, 300)
             );
@@ -1270,7 +1542,7 @@
     }
 
     /* ================= 게임오버 모달 ================= */
-    openGameOverModal(state, onRestartRush, onBackTitle) {
+    openGameOverModal(state, onRestartRush, onBackTitle, cloudMemo = null) {
       const mins = Math.floor((state.rushElapsedSec || 0) / 60);
       const secs = Math.floor((state.rushElapsedSec || 0) % 60);
       const avgCasesPerHour =
@@ -1278,14 +1550,30 @@
           ? window.NFS.tycoon.getAverageCasesPerHour(state)
           : 0;
 
+      const cloud = window.NFS.cloud;
+      const memo = cloudMemo || { done: false, inFlight: false, promise: null, html: '' };
+      const peakRel = Math.max(
+        typeof state.peakReliability === 'number' ? state.peakReliability : state.reliability ?? 90,
+        state.reliability ?? 0
+      );
+      const peakTitle =
+        window.NFS.data && window.NFS.data.getReliabilityTitle
+          ? window.NFS.data.getReliabilityTitle(peakRel)
+          : null;
+      const gameOverThreshold =
+        window.NFS.tycoon && window.NFS.tycoon.getDifficulty
+          ? window.NFS.tycoon.getDifficulty().reliability.gameOverThreshold
+          : 80.0;
+
       this.openModal('🚨 국과수 특별감사 — 업무정지 (GAME OVER)', (root) => {
+        const myModalToken = this.modalToken;
         this.modalLocked = true;
         const closeBtn = document.getElementById('modal-close-btn');
         if (closeBtn) closeBtn.classList.add('hidden');
         root.innerHTML = `
           <div style="display:flex;flex-direction:column;gap:14px;text-align:center;padding:8px;">
             <div style="font-size:18px;font-weight:900;color:#f87171;">
-              신뢰도 ${(state.reliability || 0).toFixed(1)}% (80.0% 이하 하락)
+              신뢰도 ${(state.reliability || 0).toFixed(1)}% (${gameOverThreshold.toFixed(1)}% 이하 하락)
             </div>
             <div style="background:#2a1215;border:1px solid #ef4444;border-radius:5px;padding:10px;color:#fecaca;font-size:13px;">
               <strong>종료 사유:</strong> ${escapeHtml(state.gameOverReason || '신뢰도 임계치 미달')}
@@ -1295,13 +1583,93 @@
               <div>📦 누적 처리 완료: <strong>${state.completedCount || 0}건</strong></div>
               <div>📊 평균 시간당 처리건: <strong>${avgCasesPerHour.toFixed(1)} 건/h</strong></div>
               <div>🚀 최고 시간당 처리건: <strong>${(state.peakCasesPerHour || 0).toFixed(1)} 건/h</strong></div>
+              <div>🏅 최고 달성 칭호: ${
+                peakTitle
+                  ? `<span class="title-badge-pill tier-${peakTitle.tier}">${peakTitle.icon} ${escapeHtml(peakTitle.name)}</span> <span style="font-size:11px;color:#93c5fd;">(최고 ${peakRel.toFixed(1)}%)</span>`
+                  : `<span style="color:#94a3b8;">없음 (최고 ${peakRel.toFixed(1)}% · 95%↑ 획득)</span>`
+              }</div>
+            </div>
+            <div class="cloud-save-box" id="gameover-cloud-box">
+              <span>☁️ 온라인 기록 상태 확인 중...</span>
             </div>
             <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
               <button class="pixel-btn primary" id="btn-retry-rush">⚡ 본편 러시 재도전</button>
+              <button class="pixel-btn success" id="btn-gameover-leaderboard">🏆 랭킹 보기</button>
               <button class="pixel-btn" id="btn-back-title">🏠 타이틀 화면으로</button>
             </div>
           </div>
         `;
+
+        const cloudBox = root.querySelector('#gameover-cloud-box');
+        const isCurrentModal = () => this.modalOpen && this.modalToken === myModalToken;
+        const renderRetrySave = (errMsg = '') => {
+          if (!cloudBox || !isCurrentModal()) return;
+          cloudBox.innerHTML = `
+            <div style="color:#fca5a5;">❌ 기록 저장 실패: ${escapeHtml(errMsg || '네트워크 오류')}</div>
+            <button class="pixel-btn small primary" id="btn-gameover-retry-save">🔄 다시 저장 시도</button>
+          `;
+          const retryBtn = cloudBox.querySelector('#btn-gameover-retry-save');
+          if (retryBtn) {
+            retryBtn.addEventListener('click', () => runSave());
+          }
+        };
+
+        const applySaveResult = (res) => {
+          if (res && res.ok) {
+            memo.done = true;
+            const savedName = res.displayName || (cloud.getUser() && cloud.getUser().displayName) || '감정관';
+            const bestTag = res.isNewBest ? ' <strong style="color:#fde047;">(🏆 개인 신기록 갱신!)</strong>' : '';
+            memo.html = `<span>✅ <strong>${escapeHtml(savedName)}</strong>님 온라인 기록 자동 저장 완료!${bestTag}</span>`;
+            if (isCurrentModal() && cloudBox) cloudBox.innerHTML = memo.html;
+            this.toast(res.isNewBest ? '🏆 온라인 개인 신기록이 등록되었습니다!' : '☁️ 온라인 DB에 플레이 기록이 자동 저장되었습니다.');
+          } else {
+            renderRetrySave(res && res.message);
+          }
+        };
+
+        const runSave = async () => {
+          if (memo.done && memo.html) {
+            if (isCurrentModal() && cloudBox) cloudBox.innerHTML = memo.html;
+            return;
+          }
+          if (!cloud || !cloud.isReady()) {
+            const msg = '⚠️ Firebase 온라인 연결이 준비되지 않았습니다.';
+            memo.html = msg;
+            if (isCurrentModal() && cloudBox) cloudBox.innerHTML = `<span>${msg}</span>`;
+            return;
+          }
+          const userPreview = cloud.getUser();
+          const nameLabel = userPreview ? userPreview.displayName : '감정관';
+          if (cloudBox) cloudBox.innerHTML = `<span>☁️ 온라인 DB(${escapeHtml(nameLabel)})에 기록 자동 저장 중...</span>`;
+          if (memo.inFlight && memo.promise) {
+            const res = await memo.promise;
+            applySaveResult(res);
+            return;
+          }
+          memo.inFlight = true;
+          memo.promise = cloud.recordGameOverRun(state);
+          try {
+            const res = await memo.promise;
+            applySaveResult(res);
+          } finally {
+            memo.inFlight = false;
+            memo.promise = null;
+          }
+        };
+
+        if (memo.done && memo.html) {
+          if (cloudBox) cloudBox.innerHTML = memo.html;
+        } else {
+          runSave();
+        }
+
+        root.querySelector('#btn-gameover-leaderboard').addEventListener('click', () => {
+          window.NFS.audio.confirm();
+          this.openLeaderboardModal({
+            onCloseBack: () => this.openGameOverModal(state, onRestartRush, onBackTitle, memo)
+          });
+        });
+
         root.querySelector('#btn-retry-rush').addEventListener('click', () => {
           this.closeModal(true);
           if (onRestartRush) onRestartRush();
@@ -1313,633 +1681,309 @@
       });
     }
 
-    /* ================= 실험실 전처리 레시피 작업대 (튜토리얼 / 본편 분기) ================= */
-    openWorkbenchModal(state, workbenchId = 'workbench') {
-      if (state.mode === 'rush' && window.NFS.minigames) {
-        window.NFS.minigames.openRushWorkbench(state, workbenchId);
-        return;
-      }
-      const { SAMPLES, EXTRACTION_METHODS, EQUIPMENT, REAGENTS, RECIPE_OPTIONS, getIconSVG } = window.NFS.data;
-      const allCatalog = [...EQUIPMENT, ...REAGENTS];
+    /* ================= 온라인 랭킹 & 내 기록 모달 ================= */
+    openLeaderboardModal(options = {}) {
+      const cloud = window.NFS.cloud;
+      const onCloseBack = typeof options.onCloseBack === 'function' ? options.onCloseBack : null;
+      let activeTab = 'global'; // 'global' | 'mine'
+      let sortField = 'bestCompletedCount';
 
-      const availableSamples = SAMPLES.filter((s) => {
-        if (s.id === 'case1_liquid') return true;
-        if (s.id === 'case2_blood') return state.flags.quest1Done;
-        if (s.id === 'case3_gastric') return state.flags.quest2Done;
-        return false;
-      });
-
-      let selectedSampleId = availableSamples[availableSamples.length - 1].id;
-      let selectedMethodId =
-        selectedSampleId === 'case2_blood'
-          ? 'lle'
-          : selectedSampleId === 'case3_gastric'
-          ? 'spe'
-          : 'simple_dilution';
-      let solvent =
-        selectedSampleId === 'case2_blood'
-          ? 'ethyl_acetate'
-          : selectedSampleId === 'case3_gastric'
-          ? 'ammonia_methanol'
-          : 'methanol';
-      let mixMethod =
-        selectedMethodId === 'lle' ? 'centrifuge_mix' : selectedMethodId === 'spe' ? 'elution' : 'vortex';
-      let filterMethod = selectedMethodId === 'spe' ? 'spe_cartridge' : 'ptfe';
-
-      // 미니게임 상태: 'idle' | 'pipette' | 'lle' | 'spe'
-      let minigameMode = 'idle';
-
-      const checkMethodReady = (method) => {
-        const missing = method.requiredItems.filter((id) => !state.owned.includes(id));
-        return { ready: missing.length === 0, missing };
+      const formatTimeSec = (sec) => {
+        const s = Math.max(0, Math.floor(sec || 0));
+        return `${Math.floor(s / 60)}분 ${s % 60}초`;
       };
 
-      this.openModal('🧪 약독물 전처리 작업대 — 실험 레시피 & 손맛 조제', (root) => {
-        const finishVialPrep = (sample, method, purityPct, matrixIssue, note) => {
-          this.clearActiveIntervals();
-          minigameMode = 'idle';
+      this.openModal('🏆 온라인 랭킹 & 내 기록', (root) => {
+        const myModalToken = this.modalToken;
+        const isStillCurrent = () => this.modalOpen && this.modalToken === myModalToken;
+        let isRenderingAuth = false;
+        if (onCloseBack) {
+          this.modalLocked = true;
+          const closeBtn = document.getElementById('modal-close-btn');
+          if (closeBtn) closeBtn.classList.add('hidden');
+        }
 
-          const insufficientMethod = !sample.validExtractions.includes(method.id);
-          const filterSkipped = filterMethod === 'none';
-          const matrixContaminated = Boolean(matrixIssue || insufficientMethod);
-
-          state.preparedVials = state.preparedVials.filter((v) => v.sampleId !== sample.id);
-          state.preparedVials.push({
-            id: `vial_${sample.id}`,
-            sampleId: sample.id,
-            sampleName: sample.name,
-            methodId: method.id,
-            methodName: method.name,
-            solvent,
-            purityPct,
-            matrixContaminated,
-            filterSkipped,
-            quality: matrixContaminated
-              ? '⚠ 불순물/매트릭스 혼입'
-              : purityPct >= 95
-              ? `★최상급 (${purityPct}%)`
-              : `양호 (${purityPct}%)`
-          });
-
-          if (matrixContaminated || filterSkipped) {
-            window.NFS.audio.error();
-            this.toast(`⚠ [${sample.name}] 조제 완료 (${note || '불순물 주의'}) — GC-MS에서 확인하세요.`);
-          } else {
-            window.NFS.audio.fanfare();
-            this.toast(`✅ [${sample.name}] 전처리 완료! (회수율 ${purityPct}%) GC-MS로 이동하세요.`);
-          }
-          this.updateHUD(state);
-          render();
-        };
-
-        const launchMiniGame = (sample, method) => {
-          this.clearActiveIntervals();
-          this.hideTooltip();
-          root.querySelectorAll('.icon-tile').forEach((b) => {
-            b.disabled = true;
-          });
-          const area = root.querySelector('#minigame-area');
-          if (!area) return;
-
-          if (method.id === 'simple_dilution') {
-            minigameMode = 'pipette';
-            let pos = 10;
-            let dir = 1;
-            area.innerHTML = `
-              <div class="minigame-box">
-                <div style="font-size:13px;font-weight:800;color:#7dd3fc;">
-                  💧 [단순 희석 미니게임] 정밀 피펫팅! 초록색 눈금(1.00 mL)에서 정지하세요!
-                </div>
-                <div class="timing-track">
-                  <div class="timing-zone-yellow"></div>
-                  <div class="timing-zone-green"></div>
-                  <div class="timing-cursor" id="pipette-cursor" style="left:10%;"></div>
-                </div>
-                <button class="pixel-btn success" id="btn-pipette-stop">💧 지금 분주! (클릭)</button>
-              </div>
-            `;
-            const cursor = area.querySelector('#pipette-cursor');
-            this.registerInterval(
-              setInterval(() => {
-                if (!this.modalOpen) return;
-                pos += dir * 2.8;
-                if (pos >= 96) {
-                  pos = 96;
-                  dir = -1;
-                } else if (pos <= 4) {
-                  pos = 4;
-                  dir = 1;
-                }
-                if (cursor) cursor.style.left = `${pos}%`;
-              }, 24)
-            );
-            area.querySelector('#btn-pipette-stop').addEventListener('click', () => {
-              let purity = 68;
-              if (pos >= 41 && pos <= 59) purity = 98;
-              else if (pos >= 28 && pos <= 72) purity = 86;
-              finishVialPrep(sample, method, purity, false, `회수율 ${purity}%`);
-            });
-          } else if (method.id === 'lle') {
-            minigameMode = 'lle';
-            let suctionPct = 6;
-            area.innerHTML = `
-              <div class="minigame-box">
-                <div style="font-size:13px;font-weight:800;color:#fde047;">
-                  🧪 [LLE 층 분리 미니게임] 노란 유기층만 빨아들이고 붉은 혈액층(55%) 직전에 멈추세요!
-                </div>
-                <div class="lle-tube-wrap">
-                  <div class="lle-tube">
-                    <div class="lle-organic"></div>
-                    <div class="lle-interface"></div>
-                    <div class="lle-aqueous"></div>
-                    <div class="lle-pipette-line" id="lle-line" style="top:6%;"></div>
-                  </div>
-                  <div style="flex:1;display:flex;flex-direction:column;gap:8px;font-size:12.5px;">
-                    <div>현재 흡입 깊이: <strong id="lle-depth-txt" style="color:#38bdf8;">6%</strong> / 목표: <strong>40~53%</strong></div>
-                    <div style="color:#fca5a5;">55% 이상 내려가면 혈액 수층이 혼입되어 GC-MS 분석이 망가집니다!</div>
-                    <button class="pixel-btn primary" id="btn-lle-stop">✋ 흡입 정지! (분리 완료)</button>
-                  </div>
-                </div>
-              </div>
-            `;
-            const line = area.querySelector('#lle-line');
-            const depthTxt = area.querySelector('#lle-depth-txt');
-            this.registerInterval(
-              setInterval(() => {
-                if (!this.modalOpen) return;
-                suctionPct += 1.4;
-                if (line) line.style.top = `${Math.min(82, suctionPct)}%`;
-                if (depthTxt) depthTxt.textContent = `${Math.round(suctionPct)}%`;
-                window.NFS.audio.labTick();
-                if (suctionPct >= 75) {
-                  finishVialPrep(sample, method, 42, true, '수층 과다 혼입!');
-                }
-              }, 55)
-            );
-            area.querySelector('#btn-lle-stop').addEventListener('click', () => {
-              if (suctionPct >= 55) {
-                finishVialPrep(sample, method, 48, true, '혈액 수층 혼입됨!');
-              } else if (suctionPct >= 40) {
-                finishVialPrep(sample, method, 97, false, '완벽한 LLE 분리!');
-              } else {
-                finishVialPrep(sample, method, 74, false, '회수율 다소 낮음');
-              }
-            });
-          } else if (method.id === 'spe') {
-            minigameMode = 'spe';
-            const hasAuto = state.owned.includes('auto_spe');
-            if (hasAuto) {
-              let pct = 0;
-              area.innerHTML = `
-                <div class="minigame-box">
-                  <div style="font-size:13px;font-weight:800;color:#c084fc;">
-                    ⚡ [자동전처리장비(Auto-SPE) 가동 중] 정밀 유속 자동 제어...
-                  </div>
-                  <div class="progress-bar-bg"><div class="progress-bar-fill" id="spe-auto-bar" style="width:0%"></div></div>
-                  <div style="font-size:12px;color:#cbd5e1;" id="spe-auto-txt">컨디셔닝 → 로딩 → 세척 → 용출 자동 수행 중 (0%)</div>
-                </div>
-              `;
-              this.registerInterval(
-                setInterval(() => {
-                  if (!this.modalOpen) return;
-                  pct = Math.min(100, pct + 8);
-                  const b = area.querySelector('#spe-auto-bar');
-                  const t = area.querySelector('#spe-auto-txt');
-                  if (b) b.style.width = `${pct}%`;
-                  if (t) t.textContent = `Auto-SPE 정밀 추출 진행 중... (${pct}%)`;
-                  window.NFS.audio.labTick();
-                  if (pct >= 100) {
-                    finishVialPrep(sample, method, 99, false, 'Auto-SPE 초고순도 정제!');
-                  }
-                }, 90)
-              );
-            } else {
-              let progress = 0;
-              let flow = 50;
-              area.innerHTML = `
-                <div class="minigame-box">
-                  <div style="font-size:13px;font-weight:800;color:#c084fc;">
-                    🧬 [SPE 유속 컨트롤] 버튼을 눌러 초록 구간(적정 유속)을 유지하며 용출하세요!
-                  </div>
-                  <div style="font-size:12px;">현재 유속 압력:</div>
-                  <div class="timing-track">
-                    <div class="timing-zone-green" style="left:35%;width:35%;"></div>
-                    <div class="timing-cursor" id="spe-flow-cursor" style="left:50%;"></div>
-                  </div>
-                  <div class="progress-bar-bg"><div class="progress-bar-fill" id="spe-prog-bar" style="width:0%"></div></div>
-                  <button class="pixel-btn primary" id="btn-spe-pump">💧 펌프 압력 주기 (연타)</button>
-                </div>
-              `;
-              const fCursor = area.querySelector('#spe-flow-cursor');
-              const pBar = area.querySelector('#spe-prog-bar');
-              area.querySelector('#btn-spe-pump').addEventListener('click', () => {
-                flow = Math.min(95, flow + 18);
-                window.NFS.audio.confirm();
-              });
-              this.registerInterval(
-                setInterval(() => {
-                  if (!this.modalOpen) return;
-                  flow = Math.max(8, flow - 3.5);
-                  const inGreen = flow >= 35 && flow <= 70;
-                  progress = Math.min(100, progress + (inGreen ? 7 : 3));
-                  if (fCursor) fCursor.style.left = `${flow}%`;
-                  if (pBar) pBar.style.width = `${progress}%`;
-                  if (progress >= 100) {
-                    finishVialPrep(sample, method, inGreen ? 96 : 80, false, 'SPE 정제 완료');
-                  }
-                }, 120)
-              );
-            }
-          }
-        };
-
-        const render = () => {
-          this.clearActiveIntervals();
-          this.hideTooltip();
-          const sample = SAMPLES.find((s) => s.id === selectedSampleId);
-          const method = EXTRACTION_METHODS.find((m) => m.id === selectedMethodId);
-          const solventObj = RECIPE_OPTIONS.solvents.find((x) => x.id === solvent) || RECIPE_OPTIONS.solvents[0];
-          const mixObj = RECIPE_OPTIONS.mixes.find((x) => x.id === mixMethod) || RECIPE_OPTIONS.mixes[0];
-          const filterObj = RECIPE_OPTIONS.filters.find((x) => x.id === filterMethod) || RECIPE_OPTIONS.filters[0];
-          const { ready, missing } = checkMethodReady(method);
-          const isInsufficient = !sample.validExtractions.includes(method.id);
-          const isLocked = minigameMode !== 'idle';
-
-          const buildMethodTooltipExtra = (m) => {
-            const lines = m.requiredItems.map((reqId) => {
-              const itemObj = allCatalog.find((x) => x.id === reqId);
-              const ok = state.owned.includes(reqId);
-              return `${ok ? '✓' : '✗'} ${itemObj ? itemObj.shortName : reqId}`;
-            });
-            if (m.speedupItem) {
-              const hasSpeed = state.owned.includes(m.speedupItem);
-              lines.push(hasSpeed ? '⚡ 자동전처리장비 가속 적용' : '💡 자동전처리장비(선택: 시간절약)');
-            }
-            return `필수 조건:\n${lines.join('  ')}`;
-          };
-
+        const render = async () => {
+          if (!isStillCurrent()) return;
+          const user = cloud && cloud.getUser ? cloud.getUser() : null;
+          const isGoogleUser = Boolean(user && !user.isAnonymous);
           root.innerHTML = `
-            <div style="font-size:12px;color:#93c5fd;margin-bottom:8px;">
-              💡 각 아이콘에 마우스를 올리면 상세 설명과 조건이 툴팁으로 표시됩니다.
-            </div>
-
-            <!-- 상단 레시피 조합 식 바 -->
-            <div class="recipe-formula-bar">
-              <div class="formula-slot"
-                   data-tt-title="${escapeHtml(sample.name)}"
-                   data-tt-meta="${escapeHtml(`${sample.tag} · ${sample.matrix}`)}"
-                   data-tt-body="${escapeHtml(sample.desc)}">
-                <span class="formula-slot-kind">시료</span>
-                ${getIconSVG(sample.id)}
-                <span class="formula-slot-label">${escapeHtml(sample.shortName)}</span>
-              </div>
-              <span class="formula-op">+</span>
-              <div class="formula-slot"
-                   data-tt-title="${escapeHtml(method.name)}"
-                   data-tt-meta="${escapeHtml(method.badge)}"
-                   data-tt-body="${escapeHtml(method.desc)}"
-                   data-tt-extra="${escapeHtml(buildMethodTooltipExtra(method))}">
-                <span class="formula-slot-kind">추출법</span>
-                ${getIconSVG(method.id)}
-                <span class="formula-slot-label">${escapeHtml(method.shortName)}</span>
-              </div>
-              <span class="formula-op">+</span>
-              <div class="formula-slot"
-                   data-tt-title="${escapeHtml(solventObj.name)}"
-                   data-tt-meta="추출·희석 용매"
-                   data-tt-body="${escapeHtml(solventObj.desc)}">
-                <span class="formula-slot-kind">용매</span>
-                ${getIconSVG(solventObj.id)}
-                <span class="formula-slot-label">${escapeHtml(solventObj.shortName)}</span>
-              </div>
-              <span class="formula-op">+</span>
-              <div class="formula-slot"
-                   data-tt-title="${escapeHtml(mixObj.name)}"
-                   data-tt-meta="교반·추출 공정"
-                   data-tt-body="${escapeHtml(mixObj.desc)}">
-                <span class="formula-slot-kind">공정</span>
-                ${getIconSVG(mixObj.id)}
-                <span class="formula-slot-label">${escapeHtml(mixObj.shortName)}</span>
-              </div>
-              <span class="formula-op">+</span>
-              <div class="formula-slot"
-                   data-tt-title="${escapeHtml(filterObj.name)}"
-                   data-tt-meta="여과·분주"
-                   data-tt-body="${escapeHtml(filterObj.desc)}">
-                <span class="formula-slot-kind">여과</span>
-                ${getIconSVG(filterObj.id)}
-                <span class="formula-slot-label">${escapeHtml(filterObj.shortName)}</span>
-              </div>
-              <span class="formula-op">➔</span>
-              <div class="formula-slot result-slot"
-                   data-tt-title="전처리 완료 GC 바이알"
-                   data-tt-meta="${ready ? '조제 준비 완료' : '장비/시약 부족'}"
-                   data-tt-body="선택한 조합으로 전처리 미니게임을 완료하면 GC-MS 분석용 바이알이 생성됩니다.">
-                <span class="formula-slot-kind">결과물</span>
-                ${getIconSVG('vial')}
-                <span class="formula-slot-label">GC 바이알</span>
-              </div>
-            </div>
-
-            <div class="recipe-layout">
-              <div style="display:flex;flex-direction:column;gap:12px;">
-                <div class="recipe-section">
-                  <h3>1. 분석 시료</h3>
-                  <div class="icon-tile-row">
-                    ${availableSamples
-                      .map(
-                        (s) => `
-                        <button class="icon-tile ${s.id === selectedSampleId ? 'selected' : ''}"
-                                data-sample="${s.id}"
-                                ${isLocked ? 'disabled' : ''}
-                                data-tt-title="${escapeHtml(s.name)}"
-                                data-tt-meta="${escapeHtml(`${s.tag} · ${s.matrix}`)}"
-                                data-tt-body="${escapeHtml(s.desc)}">
-                          ${s.id === selectedSampleId ? '<span class="tile-status-badge" style="color:#ffd447;">✔</span>' : ''}
-                          ${getIconSVG(s.id)}
-                          <span class="icon-tile-label">${escapeHtml(s.shortName)}</span>
-                        </button>
-                      `
-                      )
-                      .join('')}
-                  </div>
-                </div>
-
-                <div class="recipe-section">
-                  <h3>2. 추출법 (총 3종)</h3>
-                  <div class="icon-tile-row">
-                    ${EXTRACTION_METHODS.map((m) => {
-                      const status = checkMethodReady(m);
-                      return `
-                        <button class="icon-tile ${m.id === selectedMethodId ? 'selected' : ''} ${
-                          status.ready ? '' : 'locked'
-                        }"
-                                data-method="${m.id}"
-                                ${isLocked ? 'disabled' : ''}
-                                data-tt-title="${escapeHtml(m.name)}"
-                                data-tt-meta="${escapeHtml(`${m.badge} · ${status.ready ? '실행 가능' : '장비/시약 부족'}`)}"
-                                data-tt-body="${escapeHtml(m.desc)}"
-                                data-tt-extra="${escapeHtml(buildMethodTooltipExtra(m))}">
-                          <span class="tile-status-badge" style="color:${status.ready ? '#4ade80' : '#f87171'};">
-                            ${status.ready ? '✔' : '🔒'}
-                          </span>
-                          ${getIconSVG(m.id)}
-                          <span class="icon-tile-label">${escapeHtml(m.shortName)}</span>
-                          <span class="req-dot-row" aria-hidden="true">
-                            ${m.requiredItems
-                              .map((reqId) => {
-                                const ok = state.owned.includes(reqId);
-                                return `<span class="req-dot ${ok ? 'ok' : 'miss'}"></span>`;
-                              })
-                              .join('')}
-                          </span>
-                        </button>
-                      `;
-                    }).join('')}
-                  </div>
-                </div>
-              </div>
-
-              <div class="recipe-section">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #2e416b;padding-bottom:6px;">
-                  <h3 style="border-bottom:none;padding-bottom:0;">3. 레시피 조합 & 조제</h3>
+            <div style="display:flex;flex-direction:column;gap:10px;font-size:12.5px;">
+              <div class="title-auth-bar" style="margin-top:0;">
+                <span class="auth-status-text">
                   ${
-                    isInsufficient
-                      ? `<span class="caution-pill"
-                               tabindex="0"
-                               data-tt-title="⚠ 매트릭스 간섭 주의"
-                               data-tt-meta="${escapeHtml(`${sample.shortName} + ${method.shortName}`)}"
-                               data-tt-body="이 시료는 단백질·지질 방해물이 많아 ${method.shortName}만으로는 GC-MS 크로마토그램이 노이즈로 뒤덮일 수 있습니다. LLE 또는 SPE를 권장합니다.">
-                          ⚠ 간섭 주의
-                        </span>`
-                      : ''
+                    isGoogleUser
+                      ? `🟢 <strong>${escapeHtml(user.displayName)}</strong> (Google 연동 · ${escapeHtml(user.email || '')})`
+                      : user
+                      ? `🟢 <strong>${escapeHtml(user.displayName)}</strong> (게스트 자동 기록 활성)`
+                      : '☁️ 자동 기록 세션 준비 중 (로그인 없이도 저장됨)'
+                  }
+                </span>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                  <button class="pixel-btn small" id="btn-lb-nickname">✏️ 닉네임</button>
+                  ${
+                    isGoogleUser
+                      ? '<button class="pixel-btn small danger" id="btn-lb-signout">로그아웃</button>'
+                      : '<button class="pixel-btn small primary" id="btn-lb-signin">🔑 Google 연동</button>'
                   }
                 </div>
-
-                ${
-                  !ready
-                    ? `
-                  <div style="background:rgba(220,38,38,0.14);border:1px solid #ef4444;border-radius:4px;padding:10px;font-size:12.5px;">
-                    <div style="font-weight:800;color:#fca5a5;margin-bottom:8px;">🔒 부족한 장비·시약 (사무실 PC에서 구매하세요)</div>
-                    <div class="vial-chip-row">
-                      ${missing
-                        .map((id) => {
-                          const itemObj = allCatalog.find((x) => x.id === id);
-                          return `
-                            <div class="vial-chip"
-                                 style="border-color:#ef4444;"
-                                 tabindex="0"
-                                 data-tt-title="${escapeHtml(itemObj ? itemObj.name : id)}"
-                                 data-tt-meta="미보유 필수 항목"
-                                 data-tt-body="${escapeHtml(itemObj ? itemObj.desc : '')}">
-                              ${getIconSVG(id)}
-                              <span>${escapeHtml(itemObj ? itemObj.shortName : id)}</span>
-                            </div>
-                          `;
-                        })
-                        .join('')}
-                    </div>
-                  </div>
-                `
-                    : `
-                  <div class="cook-steps">
-                    <div>
-                      <div class="palette-group-label">① 추출·희석 용매</div>
-                      <div class="icon-tile-row">
-                        ${RECIPE_OPTIONS.solvents
-                          .map(
-                            (opt) => `
-                          <button class="icon-tile ${solvent === opt.id ? 'selected' : ''}"
-                                  data-solvent="${opt.id}"
-                                  ${isLocked ? 'disabled' : ''}
-                                  data-tt-title="${escapeHtml(opt.name)}"
-                                  data-tt-meta="용매"
-                                  data-tt-body="${escapeHtml(opt.desc)}">
-                            ${getIconSVG(opt.id)}
-                            <span class="icon-tile-label">${escapeHtml(opt.shortName)}</span>
-                          </button>
-                        `
-                          )
-                          .join('')}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div class="palette-group-label">② 교반·추출 공정</div>
-                      <div class="icon-tile-row">
-                        ${RECIPE_OPTIONS.mixes
-                          .map(
-                            (opt) => `
-                          <button class="icon-tile ${mixMethod === opt.id ? 'selected' : ''}"
-                                  data-mix="${opt.id}"
-                                  ${isLocked ? 'disabled' : ''}
-                                  data-tt-title="${escapeHtml(opt.name)}"
-                                  data-tt-meta="교반·추출 공정"
-                                  data-tt-body="${escapeHtml(opt.desc)}">
-                            ${getIconSVG(opt.id)}
-                            <span class="icon-tile-label">${escapeHtml(opt.shortName)}</span>
-                          </button>
-                        `
-                          )
-                          .join('')}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div class="palette-group-label">③ 여과 및 분주</div>
-                      <div class="icon-tile-row">
-                        ${RECIPE_OPTIONS.filters
-                          .map(
-                            (opt) => `
-                          <button class="icon-tile ${filterMethod === opt.id ? 'selected' : ''}"
-                                  data-filter="${opt.id}"
-                                  ${isLocked ? 'disabled' : ''}
-                                  data-tt-title="${escapeHtml(opt.name)}"
-                                  data-tt-meta="여과·분주"
-                                  data-tt-body="${escapeHtml(opt.desc)}">
-                            ${getIconSVG(opt.id)}
-                            <span class="icon-tile-label">${escapeHtml(opt.shortName)}</span>
-                          </button>
-                        `
-                          )
-                          .join('')}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div id="minigame-area">
-                    <button class="pixel-btn primary" id="btn-start-prep" style="width:100%;">
-                      ⚗️ 전처리 조제 시작 (미니게임)
-                    </button>
-                  </div>
-                `
-                }
-
-                <div style="margin-top:4px;">
-                  <div style="font-size:12px;color:#93c5fd;font-weight:700;margin-bottom:6px;">
-                    🧪 조제 완료된 GC 바이알 (${state.preparedVials.length}개)
-                  </div>
-                  <div class="vial-chip-row">
-                    ${
-                      state.preparedVials.length === 0
-                        ? '<span style="font-size:12px;color:#64748b;">아직 전처리 완료된 시료 바이알이 없습니다.</span>'
-                        : state.preparedVials
-                            .map((v) => {
-                              const sObj = SAMPLES.find((x) => x.id === v.sampleId);
-                              return `
-                                <div class="vial-chip"
-                                     tabindex="0"
-                                     data-tt-title="${escapeHtml(v.sampleName)}"
-                                     data-tt-meta="${escapeHtml(v.methodName)}"
-                                     data-tt-body="${escapeHtml(`상태: ${v.quality}\n회수율: ${v.purityPct || 95}%`)}"
-                                     data-tt-extra="실험실 GC-MS 장비에서 분석할 수 있습니다.">
-                                  ${getIconSVG('vial')}
-                                  <span>${escapeHtml(sObj ? sObj.shortName : v.sampleName)}</span>
-                                  <span style="color:${v.matrixContaminated ? '#fca5a5' : '#4ade80'};">${escapeHtml(v.quality)}</span>
-                                </div>
-                              `;
-                            })
-                            .join('')
-                    }
-                  </div>
-                </div>
               </div>
+
+              <div class="lb-tabs">
+                <button class="pixel-btn small ${activeTab === 'global' ? 'primary' : ''}" data-lbtab="global">🏆 전체 랭킹</button>
+                <button class="pixel-btn small ${activeTab === 'mine' ? 'primary' : ''}" data-lbtab="mine">📊 내 기록</button>
+                <button class="pixel-btn small" id="btn-lb-refresh">🔄 새로고침</button>
+              </div>
+
+              <div id="lb-content" style="min-height:180px;">
+                <div style="padding:20px;text-align:center;color:#93c5fd;">☁️ 온라인 DB 조회 중...</div>
+              </div>
+
+              ${
+                onCloseBack
+                  ? '<button class="pixel-btn primary" id="btn-lb-back">← 게임오버 결과로 돌아가기</button>'
+                  : ''
+              }
             </div>
           `;
 
-          root.querySelectorAll('[data-sample]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              selectedSampleId = btn.dataset.sample;
-              if (selectedSampleId === 'case1_liquid') {
-                selectedMethodId = 'simple_dilution';
-                solvent = 'methanol';
-                mixMethod = 'vortex';
-                filterMethod = 'ptfe';
-              } else if (selectedSampleId === 'case2_blood') {
-                selectedMethodId = 'lle';
-                solvent = 'ethyl_acetate';
-                mixMethod = 'centrifuge_mix';
-                filterMethod = 'ptfe';
-              } else if (selectedSampleId === 'case3_gastric') {
-                selectedMethodId = 'spe';
-                solvent = 'ammonia_methanol';
-                mixMethod = 'elution';
-                filterMethod = 'spe_cartridge';
-              }
-              window.NFS.audio.confirm();
-              render();
-            });
-          });
-
-          root.querySelectorAll('[data-method]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              selectedMethodId = btn.dataset.method;
-              if (selectedMethodId === 'simple_dilution') {
-                mixMethod = 'vortex';
-                filterMethod = 'ptfe';
-              } else if (selectedMethodId === 'lle') {
-                mixMethod = 'centrifuge_mix';
-                filterMethod = 'ptfe';
-              } else if (selectedMethodId === 'spe') {
-                mixMethod = 'elution';
-                filterMethod = 'spe_cartridge';
-              }
-              window.NFS.audio.confirm();
-              render();
-            });
-          });
-
-          root.querySelectorAll('[data-solvent]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              solvent = btn.dataset.solvent;
-              window.NFS.audio.confirm();
-              render();
-            });
-          });
-
-          root.querySelectorAll('[data-mix]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              mixMethod = btn.dataset.mix;
-              window.NFS.audio.confirm();
-              render();
-            });
-          });
-
-          root.querySelectorAll('[data-filter]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              filterMethod = btn.dataset.filter;
-              window.NFS.audio.confirm();
-              render();
-            });
-          });
-
-          const startBtn = root.querySelector('#btn-start-prep');
-          if (startBtn) {
-            startBtn.addEventListener('click', () => {
-              if (solvent === 'water') {
+          const nickBtn = root.querySelector('#btn-lb-nickname');
+          if (nickBtn) {
+            nickBtn.addEventListener('click', async () => {
+              if (!cloud || !cloud.setNickname) return;
+              const curName = (cloud.getUser() && cloud.getUser().displayName) || '';
+              const nextName = window.prompt('랭킹에 표시할 감정관 닉네임을 입력하세요 (1~40자):', curName);
+              if (nextName === null) return;
+              const res = await cloud.setNickname(nextName);
+              if (!isStillCurrent()) return;
+              if (res.ok) {
+                window.NFS.audio.confirm();
+                this.toast(`✏️ 닉네임이 [${res.displayName}]으로 변경되었습니다.`);
+                render();
+              } else {
                 window.NFS.audio.error();
-                this.toast('❌ 수돗물은 GC-MS 주입 및 유기 추출에 부적합합니다! 유기용매를 선택하세요.');
+                this.toast(`❌ ${res.message}`);
+              }
+            });
+          }
+
+          const signInBtn = root.querySelector('#btn-lb-signin');
+          if (signInBtn) {
+            signInBtn.addEventListener('click', async () => {
+              if (!cloud) {
+                this.toast('❌ Firebase 모듈이 아직 로드되지 않았습니다.');
                 return;
               }
-              if (method.id === 'lle' && mixMethod !== 'centrifuge_mix') {
+              signInBtn.disabled = true;
+              const res = await cloud.signInWithGoogle();
+              if (!isStillCurrent()) return;
+              if (res.ok) {
+                window.NFS.audio.confirm();
+                this.toast(`✅ ${res.user.displayName}님 환영합니다!`);
+                render();
+              } else {
                 window.NFS.audio.error();
-                this.toast('❌ LLE 추출법에는 [원심분리 + 질소농축] 공정을 선택해야 합니다!');
-                return;
+                this.toast(`❌ ${res.message}`, 4500);
+                render();
               }
-              if (method.id === 'spe' && (mixMethod !== 'elution' || filterMethod !== 'spe_cartridge')) {
-                window.NFS.audio.error();
-                this.toast('❌ SPE 추출법에는 [컨디셔닝→용출] 공정과 [SPE 정제]를 선택하세요!');
-                return;
-              }
-              this.hideTooltip();
-              window.NFS.audio.confirm();
-              launchMiniGame(sample, method);
             });
+          }
+
+          const signOutBtn = root.querySelector('#btn-lb-signout');
+          if (signOutBtn) {
+            signOutBtn.addEventListener('click', async () => {
+              if (!cloud) return;
+              await cloud.signOut();
+              if (!isStillCurrent()) return;
+              window.NFS.audio.confirm();
+              this.toast('👋 로그아웃되었습니다.');
+              render();
+            });
+          }
+
+          root.querySelectorAll('[data-lbtab]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              activeTab = btn.dataset.lbtab;
+              window.NFS.audio.confirm();
+              render();
+            });
+          });
+
+          const refreshBtn = root.querySelector('#btn-lb-refresh');
+          if (refreshBtn) {
+            refreshBtn.addEventListener('click', () => {
+              window.NFS.audio.confirm();
+              render();
+            });
+          }
+
+          const backBtn = root.querySelector('#btn-lb-back');
+          if (backBtn && onCloseBack) {
+            backBtn.addEventListener('click', () => {
+              window.NFS.audio.confirm();
+              onCloseBack();
+            });
+          }
+
+          const contentEl = root.querySelector('#lb-content');
+          if (!cloud || !cloud.isReady()) {
+            if (contentEl) {
+              contentEl.innerHTML =
+                '<div style="padding:18px;text-align:center;color:#fca5a5;">Firebase 온라인 연결에 실패했습니다. 네트워크 상태를 확인하세요.</div>';
+            }
+            return;
+          }
+
+          if (activeTab === 'global') {
+            const res = await cloud.fetchLeaderboard(sortField, 20);
+            if (!isStillCurrent() || activeTab !== 'global') return;
+            const sortDefs = [
+              { id: 'bestCompletedCount', label: '처리건수' },
+              { id: 'bestAvgCasesPerHour', label: '평균 건/h' },
+              { id: 'bestPeakCasesPerHour', label: '최고 건/h' },
+              { id: 'bestSurvivedSec', label: '생존시간' }
+            ];
+            if (!res.ok) {
+              contentEl.innerHTML = `<div style="padding:16px;text-align:center;color:#fca5a5;">❌ ${escapeHtml(res.message)}</div>`;
+              return;
+            }
+            contentEl.innerHTML = `
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
+                <span style="font-size:11px;color:#93c5fd;">정렬:</span>
+                ${sortDefs
+                  .map(
+                    (s) =>
+                      `<button class="pixel-btn small ${sortField === s.id ? 'success' : ''}" data-lbsort="${s.id}">${s.label}</button>`
+                  )
+                  .join('')}
+              </div>
+              ${
+                res.rows.length === 0
+                  ? '<div style="padding:20px;text-align:center;color:#94a3b8;background:#0a101d;border:1px solid #334770;border-radius:4px;">아직 등록된 온라인 기록이 없습니다. 첫 번째 기록의 주인공이 되어 보세요!</div>'
+                  : `
+                <div style="overflow-x:auto;">
+                  <table class="lb-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>감정관</th>
+                        <th>처리</th>
+                        <th>평균/h</th>
+                        <th>최고/h</th>
+                        <th>생존</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${res.rows
+                        .map((row, idx) => {
+                          const isMe = user && row.uid === user.uid;
+                          const rankMedal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}`;
+                          return `
+                            <tr class="${isMe ? 'lb-row-me' : ''}">
+                              <td>${rankMedal}</td>
+                              <td class="lb-name-col" title="${escapeHtml(row.displayName || '감정관')}">${escapeHtml(row.displayName || '감정관')}</td>
+                              <td><strong>${row.bestCompletedCount || 0}건</strong></td>
+                              <td>${Number(row.bestAvgCasesPerHour || 0).toFixed(1)}</td>
+                              <td>${Number(row.bestPeakCasesPerHour || 0).toFixed(1)}</td>
+                              <td>${formatTimeSec(row.bestSurvivedSec)}</td>
+                            </tr>
+                          `;
+                        })
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>
+              `
+              }
+            `;
+            contentEl.querySelectorAll('[data-lbsort]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                sortField = btn.dataset.lbsort;
+                window.NFS.audio.confirm();
+                render();
+              });
+            });
+          } else {
+            const res = await cloud.fetchMyStats();
+            if (!isStillCurrent() || activeTab !== 'mine') return;
+            if (!res.ok) {
+              contentEl.innerHTML = `<div style="padding:16px;text-align:center;color:#fca5a5;">❌ ${escapeHtml(res.message)}</div>`;
+              return;
+            }
+            const best = res.best;
+            contentEl.innerHTML = `
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div class="lb-summary-grid">
+                  <div class="lb-stat-box">
+                    <div class="lb-stat-label">📦 최고 처리 완료</div>
+                    <div class="lb-stat-value">${best ? best.bestCompletedCount : 0}건</div>
+                  </div>
+                  <div class="lb-stat-box">
+                    <div class="lb-stat-label">📊 최고 평균/h</div>
+                    <div class="lb-stat-value">${best ? Number(best.bestAvgCasesPerHour || 0).toFixed(1) : '0.0'}</div>
+                  </div>
+                  <div class="lb-stat-box">
+                    <div class="lb-stat-label">🚀 최고 피크/h</div>
+                    <div class="lb-stat-value">${best ? Number(best.bestPeakCasesPerHour || 0).toFixed(1) : '0.0'}</div>
+                  </div>
+                  <div class="lb-stat-box">
+                    <div class="lb-stat-label">⏱ 최장 생존 (${best ? best.totalRuns : 0}회 도전)</div>
+                    <div class="lb-stat-value">${formatTimeSec(best ? best.bestSurvivedSec : 0)}</div>
+                  </div>
+                </div>
+                <div style="font-weight:800;color:#7dd3fc;">📜 최근 온라인 기록 (최대 10회)</div>
+                ${
+                  res.runs.length === 0
+                    ? '<div style="padding:14px;text-align:center;color:#94a3b8;background:#0a101d;border:1px solid #334770;border-radius:4px;">아직 저장된 플레이 기록이 없습니다.</div>'
+                    : `
+                  <div style="display:flex;flex-direction:column;gap:5px;max-height:175px;overflow-y:auto;">
+                    ${res.runs
+                      .map(
+                        (r, i) => `
+                      <div style="background:#101829;border:1px solid #334770;border-radius:4px;padding:7px 9px;font-size:11.5px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        <span><strong>#${i + 1}</strong> · ${r.completedCount || 0}건 · 평균 ${Number(r.avgCasesPerHour || 0).toFixed(1)}/h · 최고 ${Number(r.peakCasesPerHour || 0).toFixed(1)}/h</span>
+                        <span style="color:#93c5fd;">${formatTimeSec(r.survivedSec)} · ${escapeHtml(r.gameOverReason || '')}</span>
+                      </div>
+                    `
+                      )
+                      .join('')}
+                  </div>
+                `
+                }
+              </div>
+            `;
           }
         };
 
+        if (cloud && cloud.onAuthChange) {
+          let firstAuthTick = true;
+          const unsubAuth = cloud.onAuthChange(() => {
+            if (firstAuthTick) {
+              firstAuthTick = false;
+              return;
+            }
+            if (!isRenderingAuth && isStillCurrent()) {
+              isRenderingAuth = true;
+              Promise.resolve(render()).finally(() => {
+                isRenderingAuth = false;
+              });
+            }
+          });
+          this.registerCleanup(unsubAuth);
+        }
+
         render();
       });
+    }
+
+    /* ================= 실험실 전처리 레시피 작업대 (튜토리얼 · 본편 통합 위자드) ================= */
+    openWorkbenchModal(state, workbenchId = 'workbench') {
+      if (window.NFS.minigames && window.NFS.minigames.openRushWorkbench) {
+        window.NFS.minigames.openRushWorkbench(state, workbenchId);
+        return;
+      }
+      window.NFS.audio.error();
+      this.toast('전처리 작업대 모듈을 불러올 수 없습니다.');
     }
 
     /* ================= GC-MS 분석기 모달 (트랩 + 코티닌 + 도감 해금) ================= */
@@ -2104,7 +2148,7 @@
                   ? `
                 <div style="background:rgba(220,38,38,0.18);border:2px solid #ef4444;border-radius:4px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
                   <div style="font-size:12.5px;color:#fecaca;">
-                    <strong>🚨 GC 컬럼 오염 경보!</strong> 이전 미여과/불순물 시료로 인해 컬럼에 잔류물이 남았습니다. 세척을 권장합니다.
+                    <strong>🚨 GC 컬럼 오염 경보!</strong> 이전 생체 불순물 시료로 인해 컬럼에 잔류물이 남았습니다. 세척을 권장합니다.
                   </div>
                   <button class="pixel-btn danger small" id="btn-clean-gcms">🧼 공시료(Blank) 세척</button>
                 </div>
@@ -2166,7 +2210,7 @@
                       ❌ [판독 불가] 생체 매트릭스 간섭으로 니코틴 피크 확인 실패!
                     </div>
                     <div>• <strong>원인:</strong> ${selectedVial.sampleName}에 지질·단백질 방해물이 제거되지 않았습니다.</div>
-                    <div>• <strong>해결책:</strong> 작업대에서 <strong>LLE(또는 SPE)</strong>를 사용해 혈액층을 건드리지 않고 깨끗하게 재전처리하세요!</div>
+                    <div>• <strong>해결책:</strong> 실험대에서 위내용물은 <strong>LLE(또는 SPE)</strong>, 혈액은 <strong>SPE + 질소농축</strong>으로 깨끗하게 재전처리하세요!</div>
                   </div>
                 `
                     : scanComplete && selectedVial
@@ -2266,12 +2310,12 @@
                       );
                     } else {
                       const newlyUnlockedNic = unlockCodex('nicotine');
+                      if (selectedVial.sampleId === 'case3_gastric') {
+                        state.flags.gastricAnalyzed = true;
+                      }
                       if (selectedVial.sampleId === 'case2_blood') {
                         unlockCodex('cotinine');
                         state.flags.bloodAnalyzed = true;
-                      }
-                      if (selectedVial.sampleId === 'case3_gastric') {
-                        state.flags.quest3Done = true;
                       }
                       if (!state.analysisReports.some((r) => r.sampleId === selectedVial.sampleId)) {
                         state.analysisReports.push({
@@ -2323,9 +2367,17 @@
               .map(
                 (item) => `
               <div class="newspaper-card">
-                <div class="paper-tag">📰 ${item.type}</div>
-                <h4>${item.headline}</h4>
-                <p>${item.body}</p>
+                <div class="paper-tag">📰 ${escapeHtml(item.type)}</div>
+                <h4>${escapeHtml(
+                  window.NFS.data && window.NFS.data.applyAnalystName
+                    ? window.NFS.data.applyAnalystName(item.headline)
+                    : item.headline
+                )}</h4>
+                <p>${escapeHtml(
+                  window.NFS.data && window.NFS.data.applyAnalystName
+                    ? window.NFS.data.applyAnalystName(item.body)
+                    : item.body
+                )}</p>
               </div>
             `
               )
@@ -2337,18 +2389,48 @@
 
     /* ================= 인벤토리 모달 ================= */
     openInventoryModal(state) {
-      const { EQUIPMENT, REAGENTS, formatKRW } = window.NFS.data;
+      const {
+        EQUIPMENT,
+        REAGENTS,
+        ANALYST_TITLES,
+        getAnalystName,
+        getReliabilityTitle,
+        getUnlockedTitleIds,
+        getHighestUnlockedTitle,
+        formatKRW
+      } = window.NFS.data;
       const isRush = state.mode === 'rush';
+      const peakRel = isRush
+        ? Math.max(
+            typeof state.peakReliability === 'number' ? state.peakReliability : state.reliability ?? 90,
+            state.reliability ?? 0
+          )
+        : 0;
+      const activeTitle = isRush
+        ? getReliabilityTitle
+          ? getReliabilityTitle(peakRel)
+          : null
+        : getHighestUnlockedTitle
+        ? getHighestUnlockedTitle()
+        : null;
+      const unlockedIds = new Set(getUnlockedTitleIds ? getUnlockedTitleIds() : []);
+      const titlesChronological = (ANALYST_TITLES || []).slice().reverse();
 
       this.openModal('🎒 감정관 인벤토리 & 보유 자산', (root) => {
         const eqOwned = EQUIPMENT.filter((e) => state.owned.includes(e.id));
+        const auxOwned = EQUIPMENT.filter((e) => e.id !== 'gcms' && state.owned.includes(e.id));
         const rgOwned = REAGENTS.filter((r) => state.owned.includes(r.id));
         const machines = state.machines || [];
         const batches = state.preparedBatches || [];
+        const rushCompletedCases = isRush ? (state.cases || []).filter((c) => c.status === 'completed').slice().reverse() : [];
         root.innerHTML = `
           <div style="display:flex;flex-direction:column;gap:14px;font-size:13px;">
             <div style="background:#18233b;padding:10px 14px;border-radius:4px;border:1px solid #41598c;">
-              <strong>소속:</strong> 신설 지역 국과수 약독물과 · 김동훈 감정관 &nbsp;|&nbsp;
+              <strong>소속:</strong> 신설 지역 국과수 약독물과 · ${
+                activeTitle
+                  ? `<span class="title-badge-pill tier-${activeTitle.tier}">${activeTitle.icon} ${escapeHtml(activeTitle.name)}</span> `
+                  : ''
+              }${escapeHtml(getAnalystName ? getAnalystName() : '김동훈')} 감정관 &nbsp;|&nbsp;
               <strong>남은 예산:</strong> <span style="color:#ffd447;font-weight:800;">${formatKRW(state.budget)}</span>
               ${
                 isRush
@@ -2358,6 +2440,19 @@
                   : ''
               }
             </div>
+            <div>
+              <h4 style="color:#7dd3fc;margin-bottom:6px;">🏅 감정관 칭호 현황</h4>
+              <div class="title-list-grid">
+                ${titlesChronological
+                  .map((t) => {
+                    const earned = unlockedIds.has(t.id) || (isRush && peakRel >= t.minRel);
+                    return `<span class="title-chip ${earned ? `earned tier-${t.tier}` : ''}">${
+                      earned ? t.icon : '🔒'
+                    } ${escapeHtml(t.name)} (${t.minRel}%${t.minRel < 100 ? '↑' : ''})</span>`;
+                  })
+                  .join('')}
+              </div>
+            </div>
             ${
               isRush
                 ? `
@@ -2366,11 +2461,19 @@
                 ${
                   machines.length === 0
                     ? '<p style="color:#94a3b8;">설치된 분석 장비가 없습니다.</p>'
-                    : machines.map((m) => `<div>• <strong>${escapeHtml(m.name)}</strong> (${m.mapId}) — ${m.status}</div>`).join('')
+                    : machines.map((m) => `<div>• <strong>${escapeHtml(m.name)}</strong> Lv.${window.NFS.tycoon.getMachineLevel(m)} (${m.mapId}) — ${m.status}</div>`).join('')
                 }
               </div>
               <div>
-                <h4 style="color:#7dd3fc;margin-bottom:6px;">🧪 주입 대기 전처리 배치 (${batches.length})</h4>
+                <h4 style="color:#7dd3fc;margin-bottom:6px;">🧪 전처리 보조장비 (${auxOwned.length})</h4>
+                ${
+                  auxOwned.length === 0
+                    ? '<p style="color:#94a3b8;">보유 중인 보조장비가 없습니다.</p>'
+                    : auxOwned.map((i) => `<div>• <strong>${escapeHtml(i.name)}</strong> — ${escapeHtml(i.meta)}</div>`).join('')
+                }
+              </div>
+              <div>
+                <h4 style="color:#7dd3fc;margin-bottom:6px;">💉 주입 대기 전처리 배치 (${batches.length})</h4>
                 ${
                   batches.length === 0
                     ? '<p style="color:#94a3b8;">없음</p>'
@@ -2398,9 +2501,21 @@
               }
             </div>
             <div>
-              <h4 style="color:#4ade80;margin-bottom:6px;">📄 발행된 감정서 (${state.analysisReports.length})</h4>
+              <h4 style="color:#4ade80;margin-bottom:6px;">📄 발행된 감정서 (${isRush ? state.completedCount || rushCompletedCases.length : state.analysisReports.length})</h4>
               ${
-                state.analysisReports.length === 0
+                isRush
+                  ? rushCompletedCases.length === 0
+                    ? '<p style="color:#94a3b8;">아직 완료된 본편 의뢰가 없습니다.</p>'
+                    : rushCompletedCases
+                        .slice(0, 10)
+                        .map(
+                          (c) =>
+                            `<div>• <strong>${escapeHtml(c.id)}</strong> (${escapeHtml(c.sampleName)} · ${escapeHtml(c.substanceName)}) — ${escapeHtml(
+                              c.resultValue || ''
+                            )} ${escapeHtml(c.resultUnit || '')}</div>`
+                        )
+                        .join('')
+                  : state.analysisReports.length === 0
                   ? '<p style="color:#94a3b8;">아직 발행된 감정서가 없습니다.</p>'
                   : state.analysisReports
                       .map((r) => `<div>• <strong>${r.sampleName}</strong> → ${r.substance} (일치율 ${r.matchRate})</div>`)
@@ -2491,7 +2606,17 @@
               </div>
             `;
           } else {
-            body.innerHTML = EXTRACTION_METHODS.map((m) => {
+            const rushMethods = [
+              ...EXTRACTION_METHODS,
+              {
+                id: 'deprotein',
+                name: '제단백 (Deproteinization)',
+                badge: '본편 생체이온 전처리',
+                desc: '혈액·위내용물 등 생체 시료에서 단백질을 침전 제거해 IC 또는 글리포세이트 LC-MS/MS 분석 전 방해물을 없앱니다.',
+                requiredItems: ['basic_reagent', 'basic_supply']
+              }
+            ];
+            body.innerHTML = rushMethods.map((m) => {
               const reqNames = m.requiredItems.map((id) => catalog.find((x) => x.id === id)?.shortName || id);
               return `
                 <div style="background:#101829;border:1px solid #334770;padding:9px 12px;border-radius:4px;margin-bottom:6px;">

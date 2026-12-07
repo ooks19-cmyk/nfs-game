@@ -34,6 +34,7 @@
       this.ctx = null;
       this.muted = false;
       this.currentTrack = null;
+      this.wantedTrack = null;
       this.bgmTimer = null;
       this.bgmStep = 0;
     }
@@ -52,8 +53,13 @@
     }
 
     playTone(freq, duration = 0.08, type = 'square', volume = 0.05, delay = 0) {
+      if (this.muted || !freq) return;
       const ctx = this.ensureCtx();
-      if (!ctx || !freq) return;
+      if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+        return;
+      }
       const now = ctx.currentTime + delay;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -68,11 +74,23 @@
     }
 
     playBGM(trackName) {
-      if (!this.muted) this.ensureCtx();
+      if (!BGM_TRACKS[trackName]) return;
+      this.wantedTrack = trackName;
+      if (this.muted) {
+        if (this.bgmTimer) {
+          clearInterval(this.bgmTimer);
+          this.bgmTimer = null;
+        }
+        this.currentTrack = null;
+        return;
+      }
+      this.ensureCtx();
       if (this.currentTrack === trackName && this.bgmTimer) return;
-      this.stopBGM();
+      if (this.bgmTimer) {
+        clearInterval(this.bgmTimer);
+        this.bgmTimer = null;
+      }
       const track = BGM_TRACKS[trackName];
-      if (!track) return;
       this.currentTrack = trackName;
       this.bgmStep = 0;
 
@@ -97,6 +115,7 @@
         this.bgmTimer = null;
       }
       this.currentTrack = null;
+      this.wantedTrack = null;
     }
 
     blip() {
@@ -144,6 +163,21 @@
 
     toggleMute() {
       this.muted = !this.muted;
+      if (this.muted) {
+        if (this.bgmTimer) {
+          clearInterval(this.bgmTimer);
+          this.bgmTimer = null;
+        }
+        this.currentTrack = null;
+        if (this.ctx && this.ctx.state === 'running') {
+          this.ctx.suspend().catch(() => {});
+        }
+      } else {
+        this.ensureCtx();
+        if (this.wantedTrack) {
+          this.playBGM(this.wantedTrack);
+        }
+      }
       return this.muted;
     }
   }

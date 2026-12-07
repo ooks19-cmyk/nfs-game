@@ -14,14 +14,20 @@
       analysisReports: [],
       unlockedCodex: [],
       gcmsContaminated: false,
+      tutorialElapsedSec: 0,
       tvMode: 'soccer',
       evidenceDelivered: false,
       flags: {
         openingDone: false,
         askedAI: false,
+        tutPrepBrief1: false,
         quest1Done: false,
-        bloodAnalyzed: false,
+        tutPrepBrief2: false,
+        gastricAnalyzed: false,
         quest2Done: false,
+        tutPrepBrief3: false,
+        bloodAnalyzed: false,
+        rebuttalDone: false,
         quest3Done: false
       },
       player: {
@@ -58,6 +64,7 @@
 
       this.state = createInitialState();
       this.keys = {};
+      this.codes = {};
       this.tick = 0;
       this.cutsceneLock = false;
       this.newsFlashTimer = 0;
@@ -74,12 +81,98 @@
       requestAnimationFrame((ts) => this.loop(ts));
     }
 
-    initTitleScreen() {
-      const hasSave = Boolean(localStorage.getItem(SAVE_KEY));
+    updateContinueButtonVisibility() {
+      let hasSave = false;
+      try {
+        hasSave = Boolean(localStorage.getItem(SAVE_KEY));
+      } catch (e) {
+        hasSave = false;
+      }
       const contBtn = document.getElementById('btn-continue-game');
-      if (hasSave && contBtn) contBtn.classList.remove('hidden');
+      if (contBtn) contBtn.classList.toggle('hidden', !hasSave);
+    }
+
+    initTitleScreen() {
+      const contBtn = document.getElementById('btn-continue-game');
+      this.updateContinueButtonVisibility();
+
+      const subtitleEl = document.getElementById('title-subtitle');
+      const titleNickInput = document.getElementById('title-nickname-input');
+      const saveNickBtn = document.getElementById('btn-save-nickname');
+      const dialogueSpeakerEl = document.getElementById('dialogue-speaker');
+
+      const syncAnalystNameUI = () => {
+        const data = window.NFS.data;
+        const name = data && data.getAnalystName ? data.getAnalystName() : '김동훈';
+        const topTitle = data && data.getHighestUnlockedTitle ? data.getHighestUnlockedTitle() : null;
+        document.title = `국과수 타이쿤 : 약독물 감정관 ${name}`;
+        if (subtitleEl) {
+          subtitleEl.textContent = topTitle
+            ? `${topTitle.icon} ${topTitle.name} ${name} · 모바일 피지컬 전략 RPG`
+            : `약독물 감정관 ${name} · 모바일 피지컬 전략 RPG`;
+        }
+        if (dialogueSpeakerEl && (!window.NFS.ui || !window.NFS.ui.isDialogueActive())) {
+          dialogueSpeakerEl.textContent = name;
+        }
+        if (titleNickInput && document.activeElement !== titleNickInput) {
+          try {
+            const saved = localStorage.getItem((data && data.PLAYER_NICKNAME_KEY) || 'nfs_player_nickname') || '';
+            titleNickInput.value = saved;
+          } catch (e) {}
+        }
+        if (window.NFS.ui && !this.started) {
+          window.NFS.ui.resetAIHistory();
+        }
+      };
+
+      const commitTitleNickname = (silent = false) => {
+        if (!titleNickInput) return;
+        const val = titleNickInput.value.trim();
+        if (!val) {
+          if (!silent) {
+            window.NFS.audio.error();
+            window.NFS.ui.toast('⚠️ 닉네임을 1자 이상 입력해 주세요.');
+          }
+          return;
+        }
+        let prevSaved = '';
+        try {
+          prevSaved = (localStorage.getItem((window.NFS.data && window.NFS.data.PLAYER_NICKNAME_KEY) || 'nfs_player_nickname') || '').trim();
+        } catch (e) {}
+        const changed = val !== prevSaved;
+        if (silent && !changed) return;
+
+        const saved = window.NFS.data && window.NFS.data.setAnalystNameLocal
+          ? window.NFS.data.setAnalystNameLocal(val)
+          : val;
+        if (window.NFS.cloud && window.NFS.cloud.setNickname) {
+          window.NFS.cloud.setNickname(saved);
+        }
+        syncAnalystNameUI();
+        if (!silent) {
+          window.NFS.audio.confirm();
+          window.NFS.ui.toast(`🪪 감정관 이름이 [${saved}]으로 설정되었습니다!`);
+        }
+      };
+
+      syncAnalystNameUI();
+      window.addEventListener('nfs-analyst-name-changed', syncAnalystNameUI);
+      window.addEventListener('nfs-title-unlocked', syncAnalystNameUI);
+
+      if (saveNickBtn) {
+        saveNickBtn.addEventListener('click', () => commitTitleNickname(false));
+      }
+      if (titleNickInput) {
+        titleNickInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commitTitleNickname(false);
+          }
+        });
+      }
 
       document.getElementById('btn-new-game').addEventListener('click', () => {
+        commitTitleNickname(true);
         window.NFS.audio.confirm();
         this.startNewGame();
       });
@@ -87,6 +180,7 @@
       const rushBtn = document.getElementById('btn-rush-start');
       if (rushBtn) {
         rushBtn.addEventListener('click', () => {
+          commitTitleNickname(true);
           window.NFS.audio.confirm();
           this.startRushMode(true);
         });
@@ -94,8 +188,109 @@
 
       if (contBtn) {
         contBtn.addEventListener('click', () => {
+          commitTitleNickname(true);
           window.NFS.audio.confirm();
           this.loadGame();
+        });
+      }
+
+      const lbBtn = document.getElementById('btn-leaderboard');
+      if (lbBtn) {
+        lbBtn.addEventListener('click', () => {
+          window.NFS.audio.confirm();
+          window.NFS.ui.openLeaderboardModal();
+        });
+      }
+
+      const hudLbBtn = document.getElementById('btn-hud-leaderboard');
+      if (hudLbBtn) {
+        hudLbBtn.addEventListener('click', () => {
+          if (!this.canOpenMenu()) return;
+          window.NFS.audio.confirm();
+          window.NFS.ui.openLeaderboardModal();
+        });
+      }
+
+      const authStatusEl = document.getElementById('title-auth-status');
+      const authBtn = document.getElementById('btn-google-auth');
+      const nickBtn = document.getElementById('btn-edit-nickname');
+      const updateTitleAuthUI = (user) => {
+        if (!authStatusEl || !authBtn) return;
+        if (user && !user.isAnonymous) {
+          authStatusEl.textContent = `🟢 ${user.displayName} (Google 연동)`;
+          authBtn.textContent = '로그아웃';
+          authBtn.classList.remove('primary');
+          authBtn.classList.add('danger');
+        } else if (user && user.isAnonymous) {
+          authStatusEl.textContent = `☁️ 자동 기록 활성 · ${user.displayName}`;
+          authBtn.textContent = '🔑 Google 연동';
+          authBtn.classList.remove('danger');
+          authBtn.classList.add('primary');
+        } else {
+          authStatusEl.textContent = '☁️ 게임오버 시 자동 온라인 기록';
+          authBtn.textContent = '🔑 Google 연동';
+          authBtn.classList.remove('danger');
+          authBtn.classList.add('primary');
+        }
+      };
+
+      const bindCloudAuthUI = () => {
+        const cloud = window.NFS.cloud;
+        if (!cloud || this._cloudAuthBound) return;
+        this._cloudAuthBound = true;
+        cloud.onAuthChange((user) => updateTitleAuthUI(user));
+      };
+
+      bindCloudAuthUI();
+      window.addEventListener('nfs-cloud-ready', bindCloudAuthUI);
+
+      if (nickBtn) {
+        nickBtn.addEventListener('click', async () => {
+          const cloud = window.NFS.cloud;
+          if (!cloud || !cloud.setNickname) {
+            window.NFS.audio.error();
+            window.NFS.ui.toast('⚠️ Firebase 연결 모듈을 불러오는 중입니다.');
+            return;
+          }
+          const curName = (cloud.getUser() && cloud.getUser().displayName) || '';
+          const nextName = window.prompt('랭킹에 표시할 감정관 닉네임을 입력하세요 (1~40자):', curName);
+          if (nextName === null) return;
+          const res = await cloud.setNickname(nextName);
+          if (res.ok) {
+            window.NFS.audio.confirm();
+            window.NFS.ui.toast(`✏️ 닉네임이 [${res.displayName}]으로 변경되었습니다.`);
+          } else {
+            window.NFS.audio.error();
+            window.NFS.ui.toast(`❌ ${res.message}`);
+          }
+        });
+      }
+
+      if (authBtn) {
+        authBtn.addEventListener('click', async () => {
+          const cloud = window.NFS.cloud;
+          if (!cloud || !cloud.isReady()) {
+            window.NFS.audio.error();
+            window.NFS.ui.toast('⚠️ Firebase 연결 모듈을 불러오는 중입니다. 잠시 후 다시 시도하세요.');
+            return;
+          }
+          const cur = cloud.getUser();
+          if (cur && !cur.isAnonymous) {
+            await cloud.signOut();
+            window.NFS.audio.confirm();
+            window.NFS.ui.toast('👋 Google 연동이 해제되었습니다. (이후에도 게스트 자동 기록은 유지됩니다)');
+          } else {
+            authBtn.disabled = true;
+            const res = await cloud.signInWithGoogle();
+            authBtn.disabled = false;
+            if (res.ok) {
+              window.NFS.audio.confirm();
+              window.NFS.ui.toast(`✅ ${res.user.displayName}님 Google 연동 완료!`);
+            } else {
+              window.NFS.audio.error();
+              window.NFS.ui.toast(`❌ ${res.message}`, 4500);
+            }
+          }
         });
       }
 
@@ -159,9 +354,11 @@
     togglePause(forceState) {
       if (!this.started && forceState !== false) return;
       if (this.state.gameOver && forceState !== false) return;
+      if (forceState === undefined && this.cutsceneLock) return;
       const next = typeof forceState === 'boolean' ? forceState : !this.paused;
       this.paused = next;
       this.keys = {};
+      this.codes = {};
       const btn = document.getElementById('btn-pause');
       const overlay = document.getElementById('pause-overlay');
       if (btn) {
@@ -230,11 +427,14 @@
     startNewGame() {
       this.state = createInitialState();
       this.started = true;
+      this.newsFlashTimer = 0;
       this.autoPath = [];
       this.pendingInteract = null;
       this.keys = {};
+      this.codes = {};
       this.gameOverHandled = false;
       this.togglePause(false);
+      if (window.NFS.ui.closeDialogue) window.NFS.ui.closeDialogue();
       window.NFS.ui.resetAIHistory();
       document.getElementById('title-screen').classList.add('hidden');
       document.getElementById('hud-bar').classList.remove('hidden');
@@ -257,21 +457,33 @@
       this.state.police.py = 7;
       this.state.police.dir = 'left';
 
-      // 전환 시 플레이어가 경찰 위치 (7,7)에 서 있으면 겹침 방지 이동
-      if (this.state.mapId === 'office' && this.state.player.x === 7 && this.state.player.y === 7) {
-        this.state.player.x = 5;
-        this.state.player.y = 4;
-        this.state.player.px = 5;
-        this.state.player.py = 4;
+      // 전환 시 이동 상태 초기화 및 경찰/충돌체 겹침 방지 보정
+      const p = this.state.player;
+      p.moving = false;
+      p.moveProgress = 0;
+      p.stepFrame = 0;
+      if (window.NFS.maps && window.NFS.maps.isBlocked(this.state.mapId, p.x, p.y, this.state)) {
+        const sp = (window.NFS.maps.ROOM_SPAWNS && window.NFS.maps.ROOM_SPAWNS[this.state.mapId]) || { x: 5, y: 4 };
+        p.x = sp.x;
+        p.y = sp.y;
       }
+      p.px = p.x;
+      p.py = p.y;
+      p.fromX = p.x;
+      p.fromY = p.y;
+      p.toX = p.x;
+      p.toY = p.y;
 
       this.started = true;
       this.cutsceneLock = false;
+      this.newsFlashTimer = 0;
       this.autoPath = [];
       this.pendingInteract = null;
       this.keys = {};
+      this.codes = {};
       this.gameOverHandled = false;
       this.togglePause(false);
+      if (window.NFS.ui.closeDialogue) window.NFS.ui.closeDialogue();
 
       document.getElementById('title-screen').classList.add('hidden');
       document.getElementById('hud-bar').classList.remove('hidden');
@@ -306,6 +518,7 @@
           }
         };
         localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot));
+        this.updateContinueButtonVisibility();
         window.NFS.audio.confirm();
         window.NFS.ui.toast('💾 게임 진행 상황이 저장되었습니다!');
       } catch (err) {
@@ -318,19 +531,55 @@
         const raw = localStorage.getItem(SAVE_KEY);
         if (!raw) return;
         const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') throw new Error('invalid save');
         const base = createInitialState();
         this.state = Object.assign(base, parsed);
         this.state.flags = Object.assign(base.flags, parsed.flags || {});
+        if (!Array.isArray(this.state.owned)) this.state.owned = [];
+        if (!Array.isArray(this.state.preparedVials)) this.state.preparedVials = [];
+        if (!Array.isArray(this.state.analysisReports)) this.state.analysisReports = [];
+        if (!Array.isArray(this.state.unlockedCodex)) this.state.unlockedCodex = [];
+        if (!Array.isArray(this.state.completedTimestamps)) this.state.completedTimestamps = [];
         if (!Array.isArray(this.state.preparedBatches)) this.state.preparedBatches = [];
         if (!Array.isArray(this.state.roomsUnlocked)) this.state.roomsUnlocked = ['office', 'lab'];
+        if (!this.state.roomsUnlocked.includes('office')) this.state.roomsUnlocked.push('office');
+        if (!this.state.roomsUnlocked.includes('lab')) this.state.roomsUnlocked.push('lab');
         if (!Array.isArray(this.state.machines)) this.state.machines = [];
         if (!Array.isArray(this.state.cases)) this.state.cases = [];
-        if (!this.state.workbenches) this.state.workbenches = window.NFS.tycoon.createDefaultWorkbenches();
+        if (!this.state.facilityCounts || typeof this.state.facilityCounts !== 'object' || Array.isArray(this.state.facilityCounts)) {
+          this.state.facilityCounts = {};
+        }
+        const defaultWbs = window.NFS.tycoon.createDefaultWorkbenches();
+        this.state.workbenches =
+          parsed.workbenches && typeof parsed.workbenches === 'object' && !Array.isArray(parsed.workbenches)
+            ? { ...defaultWbs, ...parsed.workbenches }
+            : defaultWbs;
+
+        this.state.peakReliability = Math.max(
+          typeof this.state.peakReliability === 'number' ? this.state.peakReliability : 0,
+          typeof this.state.reliability === 'number' ? this.state.reliability : 90
+        );
+        if (typeof this.state.tutorialElapsedSec !== 'number') {
+          this.state.tutorialElapsedSec = 0;
+        }
+
+        const pol = Object.assign(base.police, parsed.police && typeof parsed.police === 'object' ? parsed.police : {});
+        if (this.state.mode === 'rush' && (!parsed.police || typeof parsed.police !== 'object')) {
+          pol.visible = true;
+          pol.x = 7;
+          pol.y = 7;
+          pol.dir = 'left';
+        }
+        pol.px = pol.x;
+        pol.py = pol.y;
+        this.state.police = pol;
 
         const { MAPS, COLS, ROWS, ROOM_SPAWNS } = window.NFS.maps;
-        if (!MAPS[this.state.mapId]) this.state.mapId = 'office';
+        if (!MAPS[this.state.mapId] || !this.state.roomsUnlocked.includes(this.state.mapId)) {
+          this.state.mapId = 'office';
+        }
 
-        const p = Object.assign(base.player, parsed.player || {});
+        const p = Object.assign(base.player, parsed.player && typeof parsed.player === 'object' ? parsed.player : {});
         p.x = Math.max(1, Math.min(COLS - 2, Math.round(p.x || 2)));
         p.y = Math.max(1, Math.min(ROWS - 2, Math.round(p.y || 2)));
         if (window.NFS.maps.isBlocked(this.state.mapId, p.x, p.y, this.state)) {
@@ -348,17 +597,17 @@
         p.toY = p.y;
         p.stepFrame = 0;
         this.state.player = p;
-        const pol = Object.assign(base.police, parsed.police || {});
-        pol.px = pol.x;
-        pol.py = pol.y;
-        this.state.police = pol;
+
         this.started = true;
         this.cutsceneLock = false;
+        this.newsFlashTimer = 0;
         this.autoPath = [];
         this.pendingInteract = null;
         this.keys = {};
+        this.codes = {};
         this.gameOverHandled = false;
         this.togglePause(false);
+        if (window.NFS.ui.closeDialogue) window.NFS.ui.closeDialogue();
         window.NFS.ui.resetAIHistory();
         document.getElementById('title-screen').classList.add('hidden');
         document.getElementById('hud-bar').classList.remove('hidden');
@@ -367,6 +616,12 @@
         this.syncSceneBGM();
         window.NFS.ui.toast('📂 저장된 게임을 불러왔습니다!');
         if (!this.state.flags.openingDone && this.state.mode !== 'rush') {
+          this.state.mapId = 'office';
+          this.state.player.x = 2;
+          this.state.player.y = 2;
+          this.state.player.px = 2;
+          this.state.player.py = 2;
+          this.state.police = { visible: false, x: 5, y: 10, px: 5, py: 10, dir: 'up', stepFrame: 0 };
           this.runOpeningCutscene();
         }
       } catch (err) {
@@ -514,6 +769,7 @@
         const startY = pol.y;
         let prog = 0;
         const anim = setInterval(() => {
+          if (this.paused) return;
           prog += 0.2;
           pol.px = startX + (target.x - startX) * Math.min(1, prog);
           pol.py = startY + (target.y - startY) * Math.min(1, prog);
@@ -536,10 +792,12 @@
       window.addEventListener('keydown', (e) => {
         const key = e.key.toLowerCase();
         this.keys[key] = true;
+        if (e.code) this.codes[e.code] = true;
 
         if (!this.started) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-        if (key === 'p' && !['input', 'textarea'].includes((document.activeElement?.tagName || '').toLowerCase())) {
+        if (key === 'p' && !e.repeat && !['input', 'textarea'].includes((document.activeElement?.tagName || '').toLowerCase())) {
           e.preventDefault();
           this.togglePause();
           return;
@@ -547,7 +805,7 @@
 
         if (this.paused) return;
 
-        if (key === 'escape' && window.NFS.ui.modalOpen && !this.state.gameOver) {
+        if (key === 'escape' && !e.repeat && window.NFS.ui.modalOpen && !this.state.gameOver) {
           window.NFS.ui.closeModal();
           return;
         }
@@ -555,7 +813,7 @@
         if (window.NFS.ui.modalOpen) return;
 
         // 숫자키 1~4 구역 빠른 전환 (스타크래프트 부대지정)
-        if (!this.cutsceneLock && !window.NFS.ui.isDialogueActive()) {
+        if (!e.repeat && !this.cutsceneLock && !window.NFS.ui.isDialogueActive()) {
           const roomKeys = { '1': 'office', '2': 'lab', '3': 'lab2', '4': 'utility' };
           if (roomKeys[key]) {
             this.switchRoom(roomKeys[key]);
@@ -563,7 +821,7 @@
           }
         }
 
-        if (key === ' ' || key === 'enter' || key === 'z') {
+        if (!e.repeat && (key === ' ' || key === 'enter' || key === 'z')) {
           e.preventDefault();
           if (window.NFS.ui.isDialogueActive()) {
             window.NFS.ui.advanceDialogue();
@@ -575,19 +833,22 @@
 
       window.addEventListener('keyup', (e) => {
         this.keys[e.key.toLowerCase()] = false;
+        if (e.code) this.codes[e.code] = false;
       });
 
       window.addEventListener('blur', () => {
         this.keys = {};
+        this.codes = {};
       });
 
       // 캔버스 터치/클릭 이동 & 오브젝트 원탭 상호작용 (D-pad 제거)
       this.canvas.addEventListener('click', (e) => {
-        if (!this.started || this.paused || this.cutsceneLock || window.NFS.ui.modalOpen) return;
+        if (!this.started || this.paused || window.NFS.ui.modalOpen) return;
         if (window.NFS.ui.isDialogueActive()) {
           window.NFS.ui.advanceDialogue();
           return;
         }
+        if (this.cutsceneLock) return;
 
         const rect = this.canvas.getBoundingClientRect();
         const scaleX = this.canvas.width / rect.width;
@@ -658,21 +919,29 @@
         candidates.sort(
           (a, b) => Math.abs(a.x - startX) + Math.abs(a.y - startY) - (Math.abs(b.x - startX) + Math.abs(b.y - startY))
         );
-        const best = candidates[0];
-        if (startX === best.x && startY === best.y) {
+        const already = candidates.find((c) => c.x === startX && c.y === startY);
+        if (already) {
           if (p.moving) {
             this.autoPath = [];
-            this.pendingInteract = best.dir;
+            this.pendingInteract = already.dir;
           } else {
-            p.dir = best.dir;
+            p.dir = already.dir;
             this.tryInteract();
           }
           return;
         }
-        const path = this.findPath(startX, startY, best.x, best.y);
-        if (path) {
-          this.autoPath = path;
-          this.pendingInteract = best.dir;
+        let bestCand = null;
+        let bestPath = null;
+        for (const cand of candidates) {
+          const candidatePath = this.findPath(startX, startY, cand.x, cand.y);
+          if (candidatePath && (!bestPath || candidatePath.length < bestPath.length)) {
+            bestPath = candidatePath;
+            bestCand = cand;
+          }
+        }
+        if (bestPath && bestCand) {
+          this.autoPath = bestPath;
+          this.pendingInteract = bestCand.dir;
         }
         return;
       }
@@ -748,7 +1017,7 @@
           ui.openPCModal(this.state, this.state.mode === 'rush' ? 'nfis' : 'ai');
           break;
         case 'workbench':
-          ui.openWorkbenchModal(this.state, obj.id);
+          this.openWorkbenchWithTutorialBrief(obj.id);
           break;
         case 'workbench_slot':
           if (this.state.workbenches && this.state.workbenches[obj.workbenchSlot]) {
@@ -827,7 +1096,7 @@
             {
               speakerName: '약독물 참고서적',
               portrait: 'kim',
-              text: '[약독물 추출법 요약]\n• 단순 희석: 기초시약세트 + 기초재료세트\n• LLE(액상 분리 추출): 기초세트 + 원심분리기 + 질소농축기\n• SPE(고상 추출): 고급시약세트 + 고급재료세트 (자동전처리장비로 시간 절약)'
+              text: '[약독물 추출법 요약]\n• 1단계 단순희석: 기초시약+기초재료 (고농도 원액)\n• 2단계 LLE: 기초세트 + 원심분리기 (위내용물; 소변은 질소농축 추가)\n• 3단계 SPE: 고급세트 + 질소농축기 (혈액 등 최고 정밀 전처리)'
             }
           ]);
           break;
@@ -854,7 +1123,7 @@
               speakerName: '장비 구역',
               portrait: 'kim',
               text: this.state.owned.includes('nitrogen_evap')
-                ? '질소농축기가 정상 가동 대기 중입니다. (LLE 전처리에 활용됩니다)'
+                ? '질소농축기가 정상 가동 대기 중입니다. (소변 LLE · 혈액 SPE 질소농축에 활용됩니다)'
                 : '비어 있는 [질소농축기] 설치 구역입니다. 사무실 PC에서 구매할 수 있습니다.'
             }
           ]);
@@ -871,6 +1140,60 @@
           ]);
           break;
       }
+    }
+
+    openWorkbenchWithTutorialBrief(workbenchId) {
+      const ui = window.NFS.ui;
+      if (this.state.mode === 'rush') {
+        ui.openWorkbenchModal(this.state, workbenchId);
+        return;
+      }
+      const f = this.state.flags || (this.state.flags = {});
+      let flagKey = null;
+      let lines = null;
+
+      if (!f.quest1Done && !f.tutPrepBrief1) {
+        flagKey = 'tutPrepBrief1';
+        lines = [
+          {
+            speakerName: '김동훈 감정관',
+            portrait: 'kim',
+            text: '우리가 사용하는 추출법은 크게 3가지가 있어.\n단순희석, LLE(액상 분리 추출), SPE(고상 추출)가 있지. 뒤로 갈수록 방해 물질을 정교하게 걸러내 더 정밀한 시험이 가능하다구!'
+          },
+          {
+            speakerName: '김동훈 감정관',
+            portrait: 'kim',
+            text: '시료의 농도와 방해물 정도에 따른 원리를 이해하면 암기도 훨씬 쉽지.\n이번 현장품(의심 액체)은 고농도 원액이니, 간단히 [단순희석]만 해서 GC-MS로 분석하면 되겠군!'
+          }
+        ];
+      } else if (f.quest1Done && !f.quest2Done && !f.tutPrepBrief2) {
+        flagKey = 'tutPrepBrief2';
+        lines = [
+          {
+            speakerName: '김동훈 감정관',
+            portrait: 'kim',
+            text: '위 내용물은 아직 약물 농도가 높은 편이지만, 다른 방해물질이 많아 단순희석만 하면 노이즈가 생겨.\n그러니 [LLE(액상 분리 추출)]로 방해물질을 걸러내는 게 적절해!'
+          }
+        ];
+      } else if (f.quest2Done && !f.quest3Done && !f.tutPrepBrief3) {
+        flagKey = 'tutPrepBrief3';
+        lines = [
+          {
+            speakerName: '김동훈 감정관',
+            portrait: 'kim',
+            text: '혈액에는 방해물질도 많고, 약 성분은 극미량만 존재해.\n시간이 오래 걸리더라도 가장 정밀한 [SPE(고상 추출)] 후 [질소농축] 과정까지 거쳐야 확실히 검출할 수 있어!'
+          }
+        ];
+      }
+
+      if (lines && flagKey) {
+        ui.startDialogue(lines, () => {
+          f[flagKey] = true;
+          ui.openWorkbenchModal(this.state, workbenchId);
+        });
+        return;
+      }
+      ui.openWorkbenchModal(this.state, workbenchId);
     }
 
     handlePoliceTalk() {
@@ -894,7 +1217,7 @@
             {
               speakerName: '형사 (지역 경찰서)',
               portrait: 'police',
-              text: '🎉 [퀘스트 1 클리어!] 이 결정적 증거로 즉시 용의자 체포영장을 발부받겠습니다!\n명예의 벽에도 첫 번째 신문 기사가 걸렸군요! 추가 확보된 피해자 혈액 시료(LLE 권장)도 감식해 주십시오!'
+              text: '🎉 [퀘스트 1 클리어!] 이 결정적 증거로 즉시 수사에 속도를 내겠습니다!\n명예의 벽에도 첫 번째 신문 기사가 걸렸군요! 다음으로 경구 음독 확인을 위해 [위 내용물 시료](LLE 권장)를 감식해 주십시오!'
             }
           ],
           () => {
@@ -906,8 +1229,38 @@
         return;
       }
 
-      // 퀘스트 2: 흡연자 알리바이 반박 과학적 추리!
-      if (this.state.flags.quest1Done && this.state.flags.bloodAnalyzed && !this.state.flags.quest2Done) {
+      // 퀘스트 2: 위 내용물 LLE 감식 완료 보고
+      if (this.state.flags.quest1Done && this.state.flags.gastricAnalyzed && !this.state.flags.quest2Done) {
+        window.NFS.audio.fanfare();
+        ui.startDialogue(
+          [
+            {
+              speakerName: '김동훈 감정관',
+              portrait: 'kim',
+              text: '형사님, 위 내용물 시료를 LLE(액상 분리 추출)로 정밀 분석한 결과 고농도 니코틴이 검출되었습니다! 피해자의 경구 음독이 확실합니다.'
+            },
+            {
+              speakerName: '형사 (지역 경찰서)',
+              portrait: 'police',
+              text: '🎉 [퀘스트 2 클리어!] 위 내용물에서까지 니코틴이 검출되었군요! 명예의 벽에 특종 기사도 실렸습니다!'
+            },
+            {
+              speakerName: '형사 (지역 경찰서)',
+              portrait: 'police',
+              text: '그런데 용의자 측 변호사가 "피해자는 원래 헤비 스모커였다"며 발뺌하고 있습니다!\n마지막으로 [피해자 혈액 시료]를 가장 정밀한 [SPE + 질소농축]으로 감식해 혈중 니코틴·코티닌 농도를 입증해 주십시오!'
+            }
+          ],
+          () => {
+            this.state.flags.quest2Done = true;
+            ui.updateHUD(this.state);
+            ui.toast('🏆 퀘스트 2 클리어! 이제 마지막 [혈액 시료]를 SPE+질소농축으로 감식하세요!');
+          }
+        );
+        return;
+      }
+
+      // 퀘스트 3 이후: 흡연자 알리바이 반박 과학적 추리!
+      if (this.state.flags.quest2Done && this.state.flags.bloodAnalyzed && !this.state.flags.rebuttalDone) {
         ui.startDialogue([
           {
             speakerName: '형사 (지역 경찰서)',
@@ -917,7 +1270,7 @@
           {
             speakerName: '형사 (지역 경찰서)',
             portrait: 'police',
-            text: '방금 LLE로 분석한 혈액 결과(니코틴 4.8 mg/L, 코티닌 0.18 mg/L)로 어떻게 반박하면 좋을까요?',
+            text: '방금 SPE+질소농축으로 분석한 혈액 결과(니코틴 4.8 mg/L, 코티닌 0.18 mg/L)로 어떻게 반박하면 좋을까요?',
             choices: [
               {
                 label: '단순 흡연자도 4.8 mg/L까지 나올 수 있으니 무혐의 처리합시다.',
@@ -934,7 +1287,8 @@
                 label: '니코틴은 치사량(4.8 mg/L)인데 대사체 코티닌(0.18 mg/L)이 극소량입니다! 급성 독살 증거입니다!',
                 action: () => {
                   window.NFS.audio.fanfare();
-                  this.state.flags.quest2Done = true;
+                  this.state.flags.rebuttalDone = true;
+                  this.state.flags.quest3Done = true;
                 },
                 nextLines: [
                   {
@@ -945,7 +1299,7 @@
                   {
                     speakerName: '형사 (지역 경찰서)',
                     portrait: 'police',
-                    text: '🎉 [퀘스트 2 클리어!] 용의자의 알리바이가 완전히 무너졌습니다!\n이제 마지막으로 [위 내용물 시료]를 SPE로 분석해 경구 음독 경로까지 입증해 주십시오!'
+                    text: '🎉 [사건 완전 해결!] 용의자의 알리바이가 완전히 무너졌습니다!\n이제 하단 대시보드의 [⚡ 본편 무한 러시 모드 시작] 버튼으로 전국 의뢰를 맡아보십시오!'
                   }
                 ]
               },
@@ -964,8 +1318,8 @@
           }
         ], () => {
           ui.updateHUD(this.state);
-          if (this.state.flags.quest2Done) {
-            ui.toast('🏆 퀘스트 2 클리어! [명예의 벽]과 [독극물 도감]을 확인해 보세요!');
+          if (this.state.flags.rebuttalDone) {
+            ui.toast('🏆 튜토리얼 완전 정복! [명예의 벽]과 [독극물 도감]을 확인해 보세요!');
           }
         });
         return;
@@ -977,8 +1331,10 @@
             speakerName: '형사 (지역 경찰서)',
             portrait: 'police',
             text: this.state.flags.quest3Done
-              ? '김동훈 감정관님 덕분에 현장품, 혈액(코티닌 비율 추리), 위 내용물까지 완벽히 입증했습니다! 명예의 벽에 표창장도 걸렸더군요!'
-              : '현장품 니코틴 검출 감사합니다! 실험실에서 추가 시료(혈액 LLE, 위내용물 SPE)도 분석해 보십시오.'
+              ? '김동훈 감정관님 덕분에 현장품, 위 내용물, 혈액(코티닌 비율 추리)까지 완벽히 입증했습니다! 명예의 벽에 표창장도 걸렸더군요!'
+              : this.state.flags.quest2Done
+              ? '위 내용물 감식 감사합니다! 이제 마지막으로 [혈액 시료]를 SPE + 질소농축으로 분석해 주십시오.'
+              : '현장품 니코틴 검출 감사합니다! 다음으로 [위 내용물 시료]를 LLE로 분석해 보십시오.'
           }
         ]);
         return;
@@ -997,10 +1353,11 @@
     update(dtSec) {
       if (this.paused) {
         this.keys = {};
+        this.codes = {};
         return;
       }
       this.tick += 1;
-      if (this.newsFlashTimer > 0) this.newsFlashTimer -= 1;
+      if (this.newsFlashTimer > 0) this.newsFlashTimer = Math.max(0, this.newsFlashTimer - dtSec * 60);
 
       // 본편 실시간 러시 타이머는 모달/미니게임 중에도 계속 진행
       if (this.started && !this.cutsceneLock && this.state.mode === 'rush' && !this.state.gameOver) {
@@ -1014,21 +1371,35 @@
             window.NFS.audio.fanfare();
             window.NFS.ui.toast(`❗ [${m.name}] 분석 완료! 장비에서 결과를 회수하세요.`);
           },
+          onMachineFault: (m) => {
+            window.NFS.audio.error();
+            window.NFS.ui.toast(
+              `🔧 [${m.name}] 고장 발생 (${(m.fault && m.fault.symptom) || '점검 필요'})! 장비에서 수리하세요.`,
+              4500
+            );
+          },
           onWorkbenchReady: (wb) => {
             window.NFS.audio.fanfare();
             window.NFS.ui.toast(`❗ [${wb.name}] 전처리 완료! 실험대에서 시료를 회수하세요.`);
           }
         });
+      } else if (this.started && !this.cutsceneLock && !this.state.gameOver) {
+        this.state.tutorialElapsedSec = (this.state.tutorialElapsedSec || 0) + dtSec;
       }
 
       if (this.started && this.state.gameOver && !this.gameOverHandled) {
         this.gameOverHandled = true;
+        if (window.NFS.ui.closeDialogue) window.NFS.ui.closeDialogue();
         window.NFS.audio.error();
         window.NFS.ui.openGameOverModal(
           this.state,
           () => this.startRushMode(true),
           () => {
             this.started = false;
+            this.newsFlashTimer = 0;
+            this.togglePause(false);
+            window.NFS.audio.stopBGM();
+            this.updateContinueButtonVisibility();
             document.getElementById('hud-bar').classList.add('hidden');
             document.getElementById('tactical-dock').classList.add('hidden');
             document.getElementById('title-screen').classList.remove('hidden');
@@ -1036,7 +1407,7 @@
         );
       }
 
-      if (this.started && !this.cutsceneLock) {
+      if (this.started && !this.cutsceneLock && !this.state.gameOver) {
         this.uiSyncTimer += dtSec;
         if (this.uiSyncTimer >= 0.25) {
           this.uiSyncTimer = 0;
@@ -1046,6 +1417,7 @@
 
       if (!this.started || this.cutsceneLock || window.NFS.ui.isDialogueActive() || window.NFS.ui.modalOpen || this.state.gameOver) {
         this.keys = {};
+        this.codes = {};
         return;
       }
 
@@ -1053,7 +1425,7 @@
       const { MAPS, isBlocked } = window.NFS.maps;
 
       if (p.moving) {
-        p.moveProgress += 0.18;
+        p.moveProgress += dtSec * 10.8;
         p.px = p.fromX + (p.toX - p.fromX) * Math.min(1, p.moveProgress);
         p.py = p.fromY + (p.toY - p.fromY) * Math.min(1, p.moveProgress);
         if (Math.floor(p.moveProgress * 4) > 0) {
@@ -1108,20 +1480,20 @@
         return;
       }
 
-      // 키보드 이동
+      // 키보드 이동 (한글 IME에서도 동작하도록 e.code 병행 확인)
       let dx = 0;
       let dy = 0;
       let dir = p.dir;
-      if (this.keys['arrowup'] || this.keys['w']) {
+      if (this.codes['ArrowUp'] || this.codes['KeyW'] || this.keys['arrowup'] || this.keys['w']) {
         dy = -1;
         dir = 'up';
-      } else if (this.keys['arrowdown'] || this.keys['s']) {
+      } else if (this.codes['ArrowDown'] || this.codes['KeyS'] || this.keys['arrowdown'] || this.keys['s']) {
         dy = 1;
         dir = 'down';
-      } else if (this.keys['arrowleft'] || this.keys['a']) {
+      } else if (this.codes['ArrowLeft'] || this.codes['KeyA'] || this.keys['arrowleft'] || this.keys['a']) {
         dx = -1;
         dir = 'left';
-      } else if (this.keys['arrowright'] || this.keys['d']) {
+      } else if (this.codes['ArrowRight'] || this.codes['KeyD'] || this.keys['arrowright'] || this.keys['d']) {
         dx = 1;
         dir = 'right';
       } else {

@@ -1,7 +1,106 @@
 (function () {
   window.NFS = window.NFS || {};
 
-  const INITIAL_BUDGET = 5000000000; // 50억 원
+  const INITIAL_BUDGET =
+    window.NFS.difficulty &&
+    window.NFS.difficulty.budget &&
+    typeof window.NFS.difficulty.budget.tutorialInitial === 'number'
+      ? window.NFS.difficulty.budget.tutorialInitial
+      : 5000000000; // 50억 원
+  const PLAYER_NICKNAME_KEY = 'nfs_player_nickname';
+  const DEFAULT_ANALYST_NAME = '김동훈';
+
+  function hasHangulBatchim(word) {
+    if (!word) return false;
+    const code = word.charCodeAt(word.length - 1);
+    if (code >= 0xac00 && code <= 0xd7a3) return (code - 0xac00) % 28 !== 0;
+    return false;
+  }
+
+  function getAnalystName() {
+    try {
+      const saved = localStorage.getItem(PLAYER_NICKNAME_KEY);
+      const trimmed = saved ? saved.trim() : '';
+      if (trimmed) return trimmed.slice(0, 40);
+    } catch (e) {}
+    const cloud = window.NFS && window.NFS.cloud;
+    const user = cloud && cloud.getUser ? cloud.getUser() : null;
+    if (user && !user.isAnonymous && user.displayName) {
+      return String(user.displayName).trim().slice(0, 40) || DEFAULT_ANALYST_NAME;
+    }
+    return DEFAULT_ANALYST_NAME;
+  }
+
+  function setAnalystNameLocal(rawName) {
+    const cleaned = String(rawName || '').trim().slice(0, 40);
+    if (!cleaned) return '';
+    try {
+      localStorage.setItem(PLAYER_NICKNAME_KEY, cleaned);
+    } catch (e) {}
+    window.dispatchEvent(new CustomEvent('nfs-analyst-name-changed', { detail: { name: cleaned } }));
+    return cleaned;
+  }
+
+  function applyAnalystName(text) {
+    if (text == null) return '';
+    const str = String(text);
+    const name = getAnalystName();
+    if (!str || name === DEFAULT_ANALYST_NAME) return str;
+    const topicParticle = hasHangulBatchim(name) ? '은' : '는';
+    return str.replace(/김동훈은/g, `${name}${topicParticle}`).replace(/김동훈/g, name);
+  }
+
+  const UNLOCKED_TITLES_KEY = 'nfs_unlocked_titles';
+  const ANALYST_TITLES = [
+    { id: 'legend', minRel: 100.0, name: '전설의 감정관', icon: '👑', tier: 'legend' },
+    { id: 'best', minRel: 98.0, name: '최고의 감정관', icon: '🌟', tier: 'best' },
+    { id: 'trusted', minRel: 95.0, name: '신뢰의 감정관', icon: '🛡️', tier: 'trusted' }
+  ];
+
+  function getReliabilityTitle(reliability) {
+    const rel = typeof reliability === 'number' ? reliability : 0;
+    for (const t of ANALYST_TITLES) {
+      if (rel >= t.minRel) return t;
+    }
+    return null;
+  }
+
+  function getUnlockedTitleIds() {
+    try {
+      const raw = localStorage.getItem(UNLOCKED_TITLES_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function unlockTitlesForReliability(reliability) {
+    const rel = typeof reliability === 'number' ? reliability : 0;
+    const prev = getUnlockedTitleIds();
+    const nextSet = new Set(prev);
+    const newlyUnlocked = [];
+    for (const t of ANALYST_TITLES) {
+      if (rel >= t.minRel && !nextSet.has(t.id)) {
+        nextSet.add(t.id);
+        newlyUnlocked.push(t);
+      }
+    }
+    if (newlyUnlocked.length > 0) {
+      try {
+        localStorage.setItem(UNLOCKED_TITLES_KEY, JSON.stringify(Array.from(nextSet)));
+      } catch (e) {}
+    }
+    return newlyUnlocked;
+  }
+
+  function getHighestUnlockedTitle() {
+    const ids = new Set(getUnlockedTitleIds());
+    for (const t of ANALYST_TITLES) {
+      if (ids.has(t.id)) return t;
+    }
+    return null;
+  }
 
   function formatKRW(amount) {
     if (amount >= 100000000) {
@@ -48,8 +147,8 @@
       powerKw: 1,
       category: 'equipment',
       labSlot: 'nitrogen',
-      meta: 'LLE(액상 분리 추출) 필수 장비 (1 kW)',
-      desc: '질소 가스를 분사해 추출 용매를 부드럽게 휘발시켜 미량 독성 성분을 고농도로 농축합니다.'
+      meta: '소변 LLE · 혈액 SPE 질소농축 필수 장비 (1 kW)',
+      desc: '질소 가스를 분사해 추출 용매를 부드럽게 휘발시켜 저농도·극미량 성분을 고감도로 농축합니다.'
     },
     {
       id: 'auto_spe',
@@ -95,7 +194,7 @@
       price: 350000000, // 3억 5천만 원
       powerKw: 3,
       cycleSec: 15,
-      requireFilter: false,
+      requireFilter: true,
       meta: '3 kW · 주입당 15초 · 칼륨·청산·글리콜산 전용',
       desc: '무기 양이온·음이온 및 극성 독성 이온(칼륨 K⁺, 청산 CN⁻, 글리콜산/에틸렌글리콜) 정밀 분석 장비입니다.'
     }
@@ -233,7 +332,7 @@
       name: '단순 희석 (Simple Dilution)',
       shortName: '단순 희석',
       badge: '기초 전처리',
-      desc: '고농도 원액이나 비교적 깨끗한 액체 시료를 적합한 유기용매에 희석한 뒤 여과하여 바로 분석합니다.',
+      desc: '고농도 원액이나 비교적 깨끗한 액체 시료를 적합한 용매에 희석해 분석합니다. (GC-MS는 여과 불필요, LC-MS/MS·IC는 여과 필수)',
       requiredItems: ['basic_reagent', 'basic_supply'],
       durationMs: 2200,
       recommendedFor: ['case1_liquid']
@@ -242,23 +341,23 @@
       id: 'lle',
       name: 'LLE (액상 분리 추출)',
       shortName: 'LLE',
-      badge: '중급 전처리',
-      desc: '수용성/생체 시료에 유기용매를 넣고 교반 후, 원심분리기와 질소농축기를 거쳐 표적 성분을 추출·농축합니다.',
-      requiredItems: ['basic_reagent', 'basic_supply', 'centrifuge', 'nitrogen_evap'],
+      badge: '중급 정밀 전처리',
+      desc: '수용성/생체 시료에 유기용매를 넣고 원심분리해 방해물과 표적 성분을 분리합니다. (단순 희석보다 정밀, 농축 선택)',
+      requiredItems: ['basic_reagent', 'basic_supply', 'centrifuge'],
       durationMs: 3600,
-      recommendedFor: ['case2_blood']
+      recommendedFor: ['case3_gastric']
     },
     {
       id: 'spe',
       name: 'SPE (고상 추출)',
       shortName: 'SPE',
       badge: '고급 정밀 전처리',
-      desc: '고상 추출 카트리지에 시료를 통과시켜 방해 물질을 제거하고 미량의 독성 물질만 고순도로 회수합니다.',
+      desc: '고상 추출 카트리지에 시료를 통과시켜 방해 물질을 선택 제거하고 극미량 물질까지 고순도로 회수합니다.',
       requiredItems: ['adv_reagent', 'adv_supply'],
       speedupItem: 'auto_spe',
       durationMs: 5200,
       fastDurationMs: 1600,
-      recommendedFor: ['case3_gastric']
+      recommendedFor: ['case2_blood']
     }
   ];
 
@@ -277,27 +376,28 @@
       idealMix: 'vortex'
     },
     {
-      id: 'case2_blood',
+      id: 'case3_gastric',
       questId: 'quest_2',
-      name: '피해자 혈액 시료 (생체 매트릭스)',
-      shortName: '혈액 시료',
-      tag: '사건 #01 추가 의뢰',
-      matrix: '전혈 시료 (단백질·지질 다량 포함)',
-      desc: '혈중 니코틴 치사량 확인을 위한 부검 혈액 시료. 단백질과 지질 방해물이 많아 LLE 또는 SPE 추출이 필요합니다.',
+      name: '위 내용물 잔류 시료 (경구 음독)',
+      shortName: '위 내용물',
+      tag: '사건 #01 2차 의뢰',
+      matrix: '복합 위 내용물 (비교적 고농도)',
+      desc: '경구 음독 경로를 입증할 위 내용물 시료. 단순 희석으로는 방해물이 남아 LLE(액상 분리 추출)만으로 분리합니다.',
       validExtractions: ['lle', 'spe'],
       idealSolvent: 'ethyl_acetate',
       idealFilter: 'ptfe',
       idealMix: 'centrifuge_mix'
     },
     {
-      id: 'case3_gastric',
+      id: 'case2_blood',
       questId: 'quest_3',
-      name: '위 내용물 미량 잔류 시료',
-      shortName: '위 내용물',
+      name: '피해자 혈액 시료 (생체 매트릭스)',
+      shortName: '혈액 시료',
       tag: '사건 #01 최종 감식',
-      matrix: '복합 위 내용물 (극미량 농도)',
-      desc: '음독 경로 입증을 위한 극미량 시료. 고감도 정제를 위해 SPE(고상 추출)가 필수입니다.',
+      matrix: '전혈 시료 (단백질·지질 다량 · 극미량)',
+      desc: '혈중 니코틴·코티닌 비율로 급성 독살을 입증할 최종 시료. 가장 정밀한 SPE + 질소농축 전처리가 필수입니다.',
       validExtractions: ['spe'],
+      requireConcentrate: true,
       idealSolvent: 'ammonia_methanol',
       idealFilter: 'spe_cartridge',
       idealMix: 'elution'
@@ -316,7 +416,7 @@
         id: 'ethyl_acetate',
         shortName: '에틸아세테이트',
         name: '에틸아세테이트 (Ethyl Acetate)',
-        desc: '혈액 등 생체 시료의 LLE 액상 분리 추출에 최적화된 유기용매입니다.'
+        desc: '위내용물·소변 등 생체 시료의 LLE 액상 분리 추출에 최적화된 유기용매입니다.'
       },
       {
         id: 'ammonia_methanol',
@@ -388,32 +488,32 @@
     },
     {
       id: 'quest_2',
-      title: '추가 의뢰 #2: 피해자 혈액 니코틴 정량 감식',
-      summary: '혈액 시료에서 니코틴을 추출하기 위해 원심분리기·질소농축기를 구비하고 LLE(또는 SPE)로 분석하라.',
+      title: '추가 의뢰 #2: 위 내용물 니코틴 LLE 정밀 감식',
+      summary: '위 내용물 시료에서 니코틴을 분리하기 위해 원심분리기를 구비하고 LLE(액상 분리 추출만)로 분석하라.',
       steps: [
-        '원심분리기와 질소농축기 구입하기 (LLE 조건)',
-        '실험실에서 혈액 시료를 LLE(또는 SPE)로 전처리하기',
-        'GC-MS로 혈중 니코틴 분석 완료하기'
+        '원심분리기 구입하기 (LLE 조건)',
+        '실험실에서 위 내용물 시료를 LLE로 전처리하기',
+        'GC-MS 분석 후 경찰관에게 결과 보고하기'
       ]
     },
     {
       id: 'quest_3',
-      title: '최종 감식 #3: 위 내용물 극미량 니코틴 SPE 분석',
-      summary: '고급시약·고급재료세트를 구비하고 SPE(고상 추출)로 극미량 니코틴을 검출하라. (자동전처리장비 추천)',
+      title: '최종 감식 #3: 피해자 혈액 니코틴 SPE+질소농축 분석',
+      summary: '고급시약·고급재료세트와 질소농축기를 구비하고 SPE+질소농축으로 혈중 니코틴·코티닌 비율을 정밀 검출하라. (자동전처리장비 추천)',
       steps: [
-        '고급시약세트·고급재료세트 구입하기 (선택: 자동전처리장비)',
-        'SPE 레시피로 위 내용물 시료 전처리하기',
-        'GC-MS 최종 분석 완료하기'
+        '고급시약·고급재료세트 및 질소농축기 구입하기 (선택: 자동전처리장비)',
+        'SPE + 질소농축 레시피로 혈액 시료 전처리하기',
+        'GC-MS 최종 분석 완료하기 (이후 경찰관과 알리바이 반박)'
       ]
     }
   ];
 
-  // 본편 의뢰 매트릭스: 4종 검체 × 8종 물질 = 32조합
+  // 본편 의뢰 매트릭스: 4종 검체 × 8종 물질 = 32조합 (농도 순: 현장품 > 위내용물 > 소변 > 혈액)
   const RUSH_SAMPLES = [
     { id: 'scene', name: '현장 수거 시료', shortName: '현장품', difficulty: 1, observationNote: '성상(액체·분말·정제 등)이 육안으로 확인됩니다.' },
+    { id: 'gastric', name: '위 내용물 시료', shortName: '위내용물', difficulty: 2, observationNote: '복합 위 내용물 잔류 시료입니다.' },
     { id: 'urine', name: '소변 시료', shortName: '소변', difficulty: 2, observationNote: '' },
-    { id: 'blood', name: '혈액 시료', shortName: '혈액', difficulty: 3, observationNote: '' },
-    { id: 'gastric', name: '위 내용물 시료', shortName: '위내용물', difficulty: 3, observationNote: '복합 위 내용물 잔류 시료입니다.' }
+    { id: 'blood', name: '혈액 시료', shortName: '혈액', difficulty: 3, observationNote: '' }
   ];
 
   const RUSH_SUBSTANCES = [
@@ -428,9 +528,9 @@
   ];
 
   function getProtocol(sampleType, substanceCode) {
-    // 칼륨, 청산, 글리콜산 -> IC 전용
+    // 칼륨, 청산, 글리콜산 -> IC 전용 (혈액만 제단백, 현장품·위내용물·소변은 단순희석)
     if (substanceCode === 'K' || substanceCode === 'CN' || substanceCode === 'GLA') {
-      const prep = sampleType === 'blood' || sampleType === 'gastric' ? 'deprotein' : 'simple_dilution';
+      const prep = sampleType === 'blood' ? 'deprotein' : 'simple_dilution';
       return {
         extraction: prep,
         requireFilter: true,
@@ -441,63 +541,63 @@
       };
     }
 
-    // 필로폰 (MA / MET) -> 혈액 포함 전 검체 GC-MS 전용 (혈액은 LLE + 질소농축)
+    // 필로폰 (MA / MET) -> 전 검체 GC-MS 전용 (GC-MS는 여과 불필요; 위내용물: LLE만, 소변: LLE+질소농축, 혈액: SPE+질소농축)
     if (substanceCode === 'MET') {
       if (sampleType === 'scene') {
-        return { extraction: 'simple_dilution', requireFilter: true, requireConcentrate: false, analyzer: 'gcms', buildKey: 'simple_dilution->gcms', label: '단순희석 → GC-MS' };
+        return { extraction: 'simple_dilution', requireFilter: false, requireConcentrate: false, analyzer: 'gcms', buildKey: 'simple_dilution->gcms', label: '단순희석 → GC-MS' };
+      }
+      if (sampleType === 'gastric') {
+        return { extraction: 'lle', requireFilter: false, requireConcentrate: false, analyzer: 'gcms', buildKey: 'lle->gcms', label: 'LLE → GC-MS' };
       }
       if (sampleType === 'urine') {
-        return { extraction: 'lle', requireFilter: true, requireConcentrate: false, analyzer: 'gcms', buildKey: 'lle->gcms', label: 'LLE → GC-MS' };
+        return { extraction: 'lle', requireFilter: false, requireConcentrate: true, analyzer: 'gcms', buildKey: 'lle+conc->gcms', label: 'LLE + 질소농축 → GC-MS' };
       }
-      if (sampleType === 'blood') {
-        return { extraction: 'lle', requireFilter: true, requireConcentrate: true, analyzer: 'gcms', buildKey: 'lle+conc->gcms', label: 'LLE + 질소농축 → GC-MS' };
-      }
-      return { extraction: 'spe', requireFilter: true, requireConcentrate: false, analyzer: 'gcms', buildKey: 'spe->gcms', label: 'SPE → GC-MS' };
+      return { extraction: 'spe', requireFilter: false, requireConcentrate: true, analyzer: 'gcms', buildKey: 'spe+conc->gcms', label: 'SPE + 질소농축 → GC-MS' };
     }
 
-    // 니코틴 -> 전 검체 GC-MS
+    // 니코틴 -> 전 검체 GC-MS (GC-MS는 여과 불필요; 위내용물: LLE만, 소변: LLE+질소농축, 혈액: SPE+질소농축)
     if (substanceCode === 'NIC') {
       if (sampleType === 'scene') {
-        return { extraction: 'simple_dilution', requireFilter: true, requireConcentrate: false, analyzer: 'gcms', buildKey: 'simple_dilution->gcms', label: '단순희석 → GC-MS' };
+        return { extraction: 'simple_dilution', requireFilter: false, requireConcentrate: false, analyzer: 'gcms', buildKey: 'simple_dilution->gcms', label: '단순희석 → GC-MS' };
+      }
+      if (sampleType === 'gastric') {
+        return { extraction: 'lle', requireFilter: false, requireConcentrate: false, analyzer: 'gcms', buildKey: 'lle->gcms', label: 'LLE → GC-MS' };
       }
       if (sampleType === 'urine') {
-        return { extraction: 'lle', requireFilter: true, requireConcentrate: false, analyzer: 'gcms', buildKey: 'lle->gcms', label: 'LLE → GC-MS' };
+        return { extraction: 'lle', requireFilter: false, requireConcentrate: true, analyzer: 'gcms', buildKey: 'lle+conc->gcms', label: 'LLE + 질소농축 → GC-MS' };
       }
-      if (sampleType === 'blood') {
-        return { extraction: 'lle', requireFilter: true, requireConcentrate: true, analyzer: 'gcms', buildKey: 'lle+conc->gcms', label: 'LLE + 질소농축 → GC-MS' };
-      }
-      return { extraction: 'spe', requireFilter: true, requireConcentrate: false, analyzer: 'gcms', buildKey: 'spe->gcms', label: 'SPE → GC-MS' };
+      return { extraction: 'spe', requireFilter: false, requireConcentrate: true, analyzer: 'gcms', buildKey: 'spe+conc->gcms', label: 'SPE + 질소농축 → GC-MS' };
     }
 
-    // 대마 -> 현장품만 GC-MS, 생체(소변·혈액·위내용물)는 SPE + 여과 -> LC-MS/MS
+    // 대마 -> 현장품만 GC-MS(여과 불필요), 위내용물(LLE)·소변(LLE+질소농축)·혈액(SPE+질소농축) + 여과 -> LC-MS/MS
     if (substanceCode === 'THC') {
       if (sampleType === 'scene') {
-        return { extraction: 'simple_dilution', requireFilter: true, requireConcentrate: false, analyzer: 'gcms', buildKey: 'simple_dilution->gcms', label: '단순희석 → GC-MS' };
+        return { extraction: 'simple_dilution', requireFilter: false, requireConcentrate: false, analyzer: 'gcms', buildKey: 'simple_dilution->gcms', label: '단순희석 → GC-MS' };
       }
-      return {
-        extraction: 'spe',
-        requireFilter: true,
-        requireConcentrate: false,
-        analyzer: 'lcms',
-        buildKey: 'spe+filter->lcms',
-        label: 'SPE + 여과 → LC-MS/MS'
-      };
+      if (sampleType === 'gastric') {
+        return { extraction: 'lle', requireFilter: true, requireConcentrate: false, analyzer: 'lcms', buildKey: 'lle+filter->lcms', label: 'LLE + 여과 → LC-MS/MS' };
+      }
+      if (sampleType === 'urine') {
+        return { extraction: 'lle', requireFilter: true, requireConcentrate: true, analyzer: 'lcms', buildKey: 'lle+conc+filter->lcms', label: 'LLE + 질소농축 + 여과 → LC-MS/MS' };
+      }
+      return { extraction: 'spe', requireFilter: true, requireConcentrate: true, analyzer: 'lcms', buildKey: 'spe+conc+filter->lcms', label: 'SPE + 질소농축 + 여과 → LC-MS/MS' };
     }
 
-    // 졸피뎀 & 글리포세이트 -> LC-MS/MS (적용 전 무조건 여과 필수!)
+    // 졸피뎀 -> LC-MS/MS (현장: 단순희석, 위내용물: LLE, 소변: LLE+질소농축, 혈액: SPE+질소농축, 전 검체 여과 필수!)
     if (substanceCode === 'ZOL') {
-      const prep = sampleType === 'scene' ? 'simple_dilution' : 'spe';
-      return {
-        extraction: prep,
-        requireFilter: true,
-        requireConcentrate: false,
-        analyzer: 'lcms',
-        buildKey: `${prep}+filter->lcms`,
-        label: `${prep === 'simple_dilution' ? '단순희석' : 'SPE'} + 여과 → LC-MS/MS`
-      };
+      if (sampleType === 'scene') {
+        return { extraction: 'simple_dilution', requireFilter: true, requireConcentrate: false, analyzer: 'lcms', buildKey: 'simple_dilution+filter->lcms', label: '단순희석 + 여과 → LC-MS/MS' };
+      }
+      if (sampleType === 'gastric') {
+        return { extraction: 'lle', requireFilter: true, requireConcentrate: false, analyzer: 'lcms', buildKey: 'lle+filter->lcms', label: 'LLE + 여과 → LC-MS/MS' };
+      }
+      if (sampleType === 'urine') {
+        return { extraction: 'lle', requireFilter: true, requireConcentrate: true, analyzer: 'lcms', buildKey: 'lle+conc+filter->lcms', label: 'LLE + 질소농축 + 여과 → LC-MS/MS' };
+      }
+      return { extraction: 'spe', requireFilter: true, requireConcentrate: true, analyzer: 'lcms', buildKey: 'spe+conc+filter->lcms', label: 'SPE + 질소농축 + 여과 → LC-MS/MS' };
     }
 
-    // 글리포세이트 (GLY) -> 현장품 단순희석+여과, 소변·혈액·위내용물은 제단백+여과 → LC-MS/MS
+    // 글리포세이트 (GLY) -> 현장품 단순희석+여과, 위내용물·소변·혈액은 제단백+여과 → LC-MS/MS
     const glyPrep = sampleType === 'scene' ? 'simple_dilution' : 'deprotein';
     return {
       extraction: glyPrep,
@@ -509,13 +609,37 @@
     };
   }
 
-  // GC-MS 고장 & 유저 메인터넌스 4종
+  // 분석 장비별 고장 & 유저 메인터넌스 4종
   const GCMS_FAULTS = [
     { id: 'vacuum', symptom: '진공 상태 이상', fixId: 'pump', fixName: '펌프 교체', desc: '로터리/터보 펌프 진공도 저하로 이온 소스 진공이 유지되지 않습니다.' },
     { id: 'sensitivity', symptom: '감도 저하', fixId: 'source', fixName: '소스 클리닝', desc: '이온 소스에 오염물이 축적되어 전체 피크 감도가 급감했습니다.' },
     { id: 'intermittent', symptom: '간헐적 감도 저하', fixId: 'liner', fixName: '라이너 교체', desc: '인젝터 글래스 울/라이너 오염으로 시료 기화가 불안정합니다.' },
     { id: 'peak_shape', symptom: '피크 모양 이상', fixId: 'column', fixName: '컬럼 교체', desc: '컬럼 고정상 손상으로 테일링 및 피크 갈라짐이 발생합니다.' }
   ];
+
+  const LCMS_FAULTS = [
+    { id: 'spray_clog', symptom: '분무 노즐 막힘', fixId: 'needle', fixName: 'ESI 니들 세척', desc: '이온화 소스 ESI 니들 끝에 염·미세입자가 침착해 분무가 끊깁니다.' },
+    { id: 'high_pressure', symptom: '컬럼 배압 급등', fixId: 'guard', fixName: '가드 컬럼 교체', desc: '고압 LC 컬럼 전단 가드 컬럼에 불순물이 누적되어 압력 상한을 초과했습니다.' },
+    { id: 'vacuum', symptom: '진공 상태 이상', fixId: 'pump', fixName: '펌프 교체', desc: '텐덤 질량분석기 터보 펌프 압력 상승으로 탠덤 MS 유지가 불안정합니다.' },
+    { id: 'cone_dirty', symptom: '이온 인터페이스 오염', fixId: 'cone', fixName: '콘 클리닝', desc: '샘플 콘과 오리피스 오염으로 이온 전송 효율이 급감했습니다.' }
+  ];
+
+  const IC_FAULTS = [
+    { id: 'suppressor', symptom: '억제기 효율 저하', fixId: 'suppressor', fixName: '서프레서 재생', desc: '이온 서프레서 재생 부족으로 배경 전도도가 높아졌습니다.' },
+    { id: 'bubble', symptom: '유로 기포 유입', fixId: 'degasser', fixName: '디개서 퍼지', desc: '용리액 라인 내 미세 기포 혼입으로 기준선 스파이크가 발생합니다.' },
+    { id: 'baseline_drift', symptom: '용리액 농도 이상', fixId: 'eluent', fixName: '용리액 카트리지 교체', desc: '용리액 생성 카트리지 소진으로 이온 머무름 시간이 흔들립니다.' },
+    { id: 'cell_dirty', symptom: '검출 셀 오염', fixId: 'cell', fixName: '전도도 셀 세척', desc: '전도도 검출 셀 내부 침착물로 정량 직선성이 저하되었습니다.' }
+  ];
+
+  const MACHINE_FAULTS = {
+    gcms: GCMS_FAULTS,
+    lcms: LCMS_FAULTS,
+    ic: IC_FAULTS
+  };
+
+  function getMachineFaultCatalog(typeId) {
+    return MACHINE_FAULTS[typeId] || GCMS_FAULTS;
+  }
 
   const AI_RESPONSES = [
     {
@@ -525,39 +649,27 @@
       title: '니코틴(Nicotine · NIC) 표준 분석법 안내',
       visualFlows: [
         {
-          tag: '현장 원액 (NIC)',
+          tag: '현장 원액 (NIC · GC-MS 여과 불필요)',
           steps: [
             { icon: 'case1_liquid', label: '현장품' },
             { icon: 'simple_dilution', label: '단순 희석' },
-            { icon: 'ptfe', label: '여과' },
             { icon: 'gcms', label: 'GC-MS', highlight: true }
           ]
         },
         {
-          tag: '소변 시료 (NIC)',
-          steps: [
-            { icon: 'urine', label: '소변' },
-            { icon: 'lle', label: 'LLE 추출' },
-            { icon: 'ptfe', label: '여과' },
-            { icon: 'gcms', label: 'GC-MS', highlight: true }
-          ]
-        },
-        {
-          tag: '혈액 시료 (NIC · LLE+질소농축)',
-          steps: [
-            { icon: 'case2_blood', label: '혈액' },
-            { icon: 'lle', label: 'LLE 추출' },
-            { icon: 'nitrogen_evap', label: '질소농축', highlight: true },
-            { icon: 'ptfe', label: '여과' },
-            { icon: 'gcms', label: 'GC-MS', highlight: true }
-          ]
-        },
-        {
-          tag: '위 내용물 (NIC)',
+          tag: '위 내용물 (NIC · LLE만)',
           steps: [
             { icon: 'case3_gastric', label: '위내용물' },
-            { icon: 'spe', label: 'SPE 정제' },
-            { icon: 'ptfe', label: '여과' },
+            { icon: 'lle', label: 'LLE 추출' },
+            { icon: 'gcms', label: 'GC-MS', highlight: true }
+          ]
+        },
+        {
+          tag: '소변 (NIC · LLE+질소농축) / 혈액 (NIC · SPE+질소농축)',
+          steps: [
+            { icon: 'urine', label: '소변(LLE)·혈액(SPE)' },
+            { icon: 'spe', label: 'LLE / SPE' },
+            { icon: 'nitrogen_evap', label: '질소농축', highlight: true },
             { icon: 'gcms', label: 'GC-MS', highlight: true }
           ]
         }
@@ -568,11 +680,11 @@
 - 니코틴(C₁₀H₁₄N₂, 분자량 162.23)은 **휘발성이 있고 열안정성이 뛰어난 염기성 알칼로이드**입니다.
 - 따라서 물질 특성상 **GC-MS**를 이용해 분리 및 질량분석법(EI 스펙트럼, 주요 이온 m/z 84, 133, 162)으로 검출하는 것이 가장 유리하고 확실합니다!
 
-2) **검체별 전처리 프로토콜 (전 검체 GC-MS)**
-- **현장품**: **단순 희석** + 여과 → **GC-MS**
-- **소변**: **LLE(액상 분리 추출)** + 여과 → **GC-MS**
-- **혈액**: **LLE + 질소농축** + 여과 → **GC-MS** (원심분리기 + 질소농축기 필요)
-- **위 내용물**: **SPE(고상 추출)** + 여과 → **GC-MS** (고급시약세트 + 고급재료세트 필요)
+2) **검체별 전처리 프로토콜 (전 검체 GC-MS · 여과 불필요)**
+- **현장품**: **단순 희석** → **GC-MS**
+- **위 내용물**: **LLE(액상 분리 추출만)** → **GC-MS** (고농도이므로 농축 생략)
+- **소변**: **LLE + 질소농축** → **GC-MS**
+- **혈액**: **SPE + 질소농축** → **GC-MS** (고급시약·재료 + 질소농축기 필요)
 
 ▶ **첫 번째 퀘스트 추천 루트**:
 장비 몰에서 **GC-MS**를 구입하고, 시약 몰에서 **기초시약세트**와 **기초재료세트**를 구매한 뒤 실험실로 이동하세요!`
@@ -583,57 +695,53 @@
       title: '단순 희석(Simple Dilution) 레시피 팁',
       visualFlows: [
         {
-          tag: '표준 공정 (1초/시료)',
+          tag: '표준 공정 (1초/시료 · LC/IC만 여과)',
           steps: [
             { icon: 'case1_liquid', label: '원액 시료' },
-            { icon: 'methanol', label: '메탄올 희석' },
+            { icon: 'methanol', label: '용매 희석' },
             { icon: 'vortex', label: '볼텍스 교반' },
-            { icon: 'ptfe', label: 'PTFE 여과', highlight: true },
-            { icon: 'vial', label: '바이알 주입' }
+            { icon: 'vial', label: '바이알(LC·IC 여과)', highlight: true }
           ]
         }
       ],
-      body: `현장품 니코틴 원액의 **단순 희석** 레시피입니다:
-- **추출 용매**: **메탄올(Methanol)** 사용 (니코틴 용해도가 우수하고 GC-MS 주입에 적합)
-- **혼합/교반**: 볼텍스 믹서 교반(Vortexing)으로 균질화
-- **여과/분주**: PTFE 시린지 필터로 불순물을 거른 뒤 GC 바이알에 담습니다.
-
-이후 실험실에 설치된 **GC-MS**에 바이알을 넣고 분석을 실행하면 니코틴 피크와 질량 스펙트럼을 확인할 수 있습니다!`
+      body: `고농도 원액 시료의 **단순 희석** 레시피입니다:
+- **추출 용매**: **메탄올(Methanol)** 등으로 희석 후 볼텍스 믹서 교반(Vortexing)으로 균질화합니다.
+- **여과 적용**: **GC-MS** 분석(니코틴·필로폰·대마 현장품)은 여과하지 않고 바로 주입하며, **LC-MS/MS · IC** 분석은 반드시 **0.22 μm 시린지 필터 여과** 후 주입하세요!`
     },
     {
       exactKeywords: ['lle'],
       primaryKeywords: ['액상', '원심', '질소'],
-      keywords: ['혈액', '농축'],
+      keywords: ['위내용물', '소변', '농축'],
       title: 'LLE(액상 분리 추출) 안내',
       visualFlows: [
         {
-          tag: '혈액·소변 LLE (3초/시료)',
+          tag: '위내용물(LLE만) · 소변(LLE+질소농축)',
           steps: [
-            { icon: 'case2_blood', label: '생체 시료' },
+            { icon: 'case3_gastric', label: '위내용물 · 소변' },
             { icon: 'ethyl_acetate', label: '유기용매 추출' },
             { icon: 'centrifuge', label: '원심분리', highlight: true },
-            { icon: 'nitrogen_evap', label: '질소농축', highlight: true },
-            { icon: 'ptfe', label: '여과·주입' }
+            { icon: 'nitrogen_evap', label: '소변 질소농축', highlight: true },
+            { icon: 'vial', label: '주입(LC만 여과)' }
           ]
         }
       ],
       body: `**LLE(Liquid-Liquid Extraction)**는 서로 섞이지 않는 두 액체(수용액 vs 유기용매) 사이의 분배 계수를 이용해 독성 물질을 분리하는 방법입니다.
-- **필수 보유 품목**: 기초시약세트 + 기초재료세트 + **원심분리기** + **질소농축기**
-- 혈액 시료(니코틴·필로폰/MA 등)는 원심분리 후 **질소농축** 단계를 반드시 함께 적용해 감도를 확보하세요!`
+- **필수 보유 품목**: 기초시약세트 + 기초재료세트 + **원심분리기** + (소변 시) **질소농축기**
+- **위내용물**(고농도)은 **LLE만**, **소변**(NIC·MET·THC·ZOL)은 **LLE + 질소농축**을 적용하세요! (GC-MS는 여과 불필요, LC-MS/MS는 0.22 μm 여과 필수)`
     },
     {
       exactKeywords: ['spe'],
       primaryKeywords: ['고상', '카트리지', '자동전처리'],
-      keywords: ['자동', '위내용물'],
+      keywords: ['자동', '혈액', '카트리지'],
       title: 'SPE(고상 추출) 및 자동전처리장비 안내',
       visualFlows: [
         {
-          tag: '수동 SPE (5초/시료)',
+          tag: '수동 SPE (5초/시료 · 혈액 NIC~ZOL)',
           steps: [
-            { icon: 'case3_gastric', label: '극미량/복합' },
+            { icon: 'case2_blood', label: '혈액·극미량' },
             { icon: 'spe', label: 'SPE 카트리지', highlight: true },
-            { icon: 'ammonia_methanol', label: '용출 정제' },
-            { icon: 'ptfe', label: '여과·분주' }
+            { icon: 'nitrogen_evap', label: '질소농축', highlight: true },
+            { icon: 'vial', label: '분주(LC만 여과)' }
           ]
         },
         {
@@ -646,7 +754,8 @@
         }
       ],
       body: `**SPE(Solid Phase Extraction)**는 고체 흡착제 카트리지를 이용해 극미량의 독성 물질도 방해물 없이 고순도로 정제할 수 있는 고급 기법입니다.
-- **필수 보유 품목**: **고급시약세트** + **고급재료세트**
+- **필수 보유 품목**: **고급시약세트** + **고급재료세트** + **질소농축기**(혈액 NIC~ZOL 필수)
+- **여과 기준**: **GC-MS**(니코틴·필로폰)는 여과 불필요, **LC-MS/MS**(대마·졸피뎀)는 0.22 μm 여과 필수!
 - **자동전처리장비(Auto-SPE)**를 추가로 구비하면 샘플 6개 이상 배치 시 시퀀스 전체를 **30초 고정·미니게임 없이** 자동 추출합니다!`
     },
     {
@@ -667,9 +776,9 @@
         {
           tag: '제단백 필수 적용 대상',
           steps: [
-            { icon: 'deprotein', label: '글리포세이트(소변·혈액·위)' },
+            { icon: 'deprotein', label: '글리포세이트(위·소변·혈액)' },
             { icon: 'lcms', label: 'LC-MS/MS', highlight: true },
-            { icon: 'deprotein', label: 'K·CN·GLA(혈액·위)' },
+            { icon: 'deprotein', label: 'K·CN·GLA(혈액 전용)' },
             { icon: 'ic', label: 'IC', highlight: true }
           ]
         }
@@ -677,8 +786,8 @@
       body: `**제단백(Deproteinization)**은 생체 시료 속 고분자 단백질을 유기용매·침전 시약으로 응집시킨 뒤 여과로 제거하는 신속 전처리입니다 (시료당 **2초** 소요).
 - **필수 보유 품목**: **기초시약세트 + 기초재료세트**
 - **적용 대상**:
-  - **글리포세이트(GLY)**: **소변 · 혈액 · 위내용물** 모두 제단백 + 여과 → **LC-MS/MS**
-  - **IC 이온(칼륨 K⁺ · 청산 CN⁻ · 글리콜산 GLA)**: **혈액 · 위내용물**에서 제단백 + 여과 → **IC**`
+  - **글리포세이트(GLY)**: **위내용물 · 소변 · 혈액** 모두 제단백 + 여과 → **LC-MS/MS**
+  - **IC 이온(칼륨 K⁺ · 청산 CN⁻ · 글리콜산 GLA)**: **혈액**에서 제단백 + 여과 → **IC** (현장품·위내용물·소변은 단순희석)`
     },
     {
       primaryKeywords: ['코티닌', 'cotinine', '흡연', '스모커', '매트릭스'],
@@ -690,7 +799,7 @@
           warn: true,
           steps: [
             { icon: 'case2_blood', label: '혈액/위내용물' },
-            { icon: 'none', label: '단순희석·미여과', highlight: true },
+            { icon: 'none', label: '단순희석(생체)', highlight: true },
             { icon: 'gcms', label: '컬럼 오염·실패' }
           ]
         }
@@ -712,7 +821,7 @@
           tag: '졸피뎀 (ZOL · LC-MS/MS)',
           warn: true,
           steps: [
-            { icon: 'case3_gastric', label: '현장(단순)/생체(SPE)' },
+            { icon: 'case3_gastric', label: '위(LLE)·소변(LLE농축)·혈(SPE농축)' },
             { icon: 'ptfe', label: '0.22μm 여과 필수!', highlight: true },
             { icon: 'lcms', label: 'LC-MS/MS (18s)' }
           ]
@@ -730,7 +839,7 @@
           tag: '대마 생체 검체 (THC-COOH · LC-MS/MS)',
           warn: true,
           steps: [
-            { icon: 'urine', label: '소변·혈·위(SPE)' },
+            { icon: 'urine', label: '위(LLE)·소변(LLE농축)·혈(SPE농축)' },
             { icon: 'ptfe', label: '0.22μm 여과 필수!', highlight: true },
             { icon: 'lcms', label: 'LC-MS/MS (18s)' }
           ]
@@ -749,18 +858,18 @@
       title: 'IC(이온크로마토그래프) 분석 프로토콜 (칼륨·청산·글리콜산)',
       visualFlows: [
         {
-          tag: '현장품 / 소변 (K · CN · GLA)',
+          tag: '현장품 / 위내용물 / 소변 (K · CN · GLA)',
           steps: [
-            { icon: 'urine', label: '현장·소변' },
+            { icon: 'urine', label: '현장·위·소변' },
             { icon: 'simple_dilution', label: '단순 희석' },
             { icon: 'ptfe', label: '여과' },
             { icon: 'ic', label: 'IC (15s)', highlight: true }
           ]
         },
         {
-          tag: '혈액 / 위내용물 (K · CN · GLA)',
+          tag: '혈액 (K · CN · GLA)',
           steps: [
-            { icon: 'case2_blood', label: '혈액·위내용물' },
+            { icon: 'case2_blood', label: '혈액' },
             { icon: 'deprotein', label: '제단백 침전', highlight: true },
             { icon: 'ptfe', label: '여과' },
             { icon: 'ic', label: 'IC (15s)', highlight: true }
@@ -769,8 +878,8 @@
       ],
       body: `**IC(Ion Chromatography)**는 무기·유기 이온 독극물 전용 장비입니다:
 - **대상 물질**: **칼륨(K⁺)**, **청산(CN⁻)**, **글리콜산(GLA, 에틸렌글리콜 대사체)**
-- **현장품 / 소변**: 단순 희석 + 여과 → **IC**
-- **혈액 / 위내용물**: **제단백 + 여과** → **IC** (단백질 침전 후 여과해야 컬럼 손상을 막습니다!)`
+- **현장품 / 위내용물 / 소변**: 단순 희석 + 여과 → **IC**
+- **혈액**: **제단백 + 여과** → **IC** (단백질 침전 후 여과해야 컬럼 손상을 막습니다!)`
     },
     {
       exactKeywords: ['ma', 'met', 'meth'],
@@ -779,48 +888,36 @@
       title: '필로폰(MA · MET) 표준 분석 프로토콜',
       visualFlows: [
         {
-          tag: '현장품 (MA / MET)',
+          tag: '현장품 (MA / MET · GC-MS 여과 불필요)',
           steps: [
             { icon: 'case1_liquid', label: '현장품' },
             { icon: 'simple_dilution', label: '단순 희석' },
-            { icon: 'ptfe', label: '여과' },
             { icon: 'gcms', label: 'GC-MS 전용', highlight: true }
           ]
         },
         {
-          tag: '소변 (MA / MET)',
-          steps: [
-            { icon: 'urine', label: '소변' },
-            { icon: 'lle', label: 'LLE 추출' },
-            { icon: 'ptfe', label: '여과' },
-            { icon: 'gcms', label: 'GC-MS 전용', highlight: true }
-          ]
-        },
-        {
-          tag: '혈액 (MA / MET · LLE+질소농축!)',
-          steps: [
-            { icon: 'case2_blood', label: '혈액' },
-            { icon: 'lle', label: 'LLE 추출', highlight: true },
-            { icon: 'nitrogen_evap', label: '질소농축', highlight: true },
-            { icon: 'ptfe', label: '여과' },
-            { icon: 'gcms', label: 'GC-MS 전용', highlight: true }
-          ]
-        },
-        {
-          tag: '위내용물 (MA / MET)',
+          tag: '위내용물 (MA / MET · LLE만)',
           steps: [
             { icon: 'case3_gastric', label: '위내용물' },
-            { icon: 'spe', label: 'SPE 정제', highlight: true },
-            { icon: 'ptfe', label: '여과' },
+            { icon: 'lle', label: 'LLE 추출' },
+            { icon: 'gcms', label: 'GC-MS 전용', highlight: true }
+          ]
+        },
+        {
+          tag: '소변 (LLE+질소농축) / 혈액 (SPE+질소농축)',
+          steps: [
+            { icon: 'case2_blood', label: '소변(LLE) · 혈액(SPE)' },
+            { icon: 'spe', label: 'LLE / SPE', highlight: true },
+            { icon: 'nitrogen_evap', label: '질소농축', highlight: true },
             { icon: 'gcms', label: 'GC-MS 전용', highlight: true }
           ]
         }
       ],
-      body: `**필로폰(MA · Methamphetamine)**은 휘발성 아민류로, 본 연구소 표준 지침상 **혈액을 포함한 모든 검체에서 GC-MS로만 분석**합니다!
-- **현장품**: 단순희석 + 여과 → **GC-MS**
-- **소변**: LLE + 여과 → **GC-MS**
-- **혈액**: **LLE + 질소농축** + 여과 → **GC-MS**
-- **위내용물**: SPE + 여과 → **GC-MS**`
+      body: `**필로폰(MA · Methamphetamine)**은 휘발성 아민류로, 본 연구소 표준 지침상 **혈액을 포함한 모든 검체에서 GC-MS(여과 불필요)**로만 분석합니다!
+- **현장품**: 단순희석 → **GC-MS**
+- **위내용물**: **LLE만** → **GC-MS**
+- **소변**: **LLE + 질소농축** → **GC-MS**
+- **혈액**: **SPE + 질소농축** → **GC-MS**`
     },
     {
       exactKeywords: ['thc'],
@@ -829,28 +926,40 @@
       title: '대마(THC · THC-COOH) 표준 분석 프로토콜',
       visualFlows: [
         {
-          tag: '현장품 (THC · GC-MS)',
+          tag: '현장품 (THC · GC-MS 여과 불필요)',
           steps: [
             { icon: 'case1_liquid', label: '현장품' },
             { icon: 'simple_dilution', label: '단순 희석' },
-            { icon: 'ptfe', label: '여과' },
             { icon: 'gcms', label: 'GC-MS (12s)', highlight: true }
           ]
         },
         {
-          tag: '소변·혈액·위내용물 (THC-COOH · LC-MS/MS)',
+          tag: '위내용물 (THC · LLE만) / 소변 (LLE+질소농축)',
           warn: true,
           steps: [
-            { icon: 'case2_blood', label: '생체 검체' },
+            { icon: 'urine', label: '위(LLE)·소변(LLE+농축)' },
+            { icon: 'lle', label: 'LLE (+소변농축)', highlight: true },
+            { icon: 'ptfe', label: '0.22μm 여과 필수!', highlight: true },
+            { icon: 'lcms', label: 'LC-MS/MS (18s)', highlight: true }
+          ]
+        },
+        {
+          tag: '혈액 (THC-COOH · SPE+질소농축+여과)',
+          warn: true,
+          steps: [
+            { icon: 'case2_blood', label: '혈액' },
             { icon: 'spe', label: 'SPE 정제', highlight: true },
+            { icon: 'nitrogen_evap', label: '질소농축', highlight: true },
             { icon: 'ptfe', label: '0.22μm 여과 필수!', highlight: true },
             { icon: 'lcms', label: 'LC-MS/MS (18s)', highlight: true }
           ]
         }
       ],
       body: `**대마(THC)**는 현장품과 생체 검체의 분석 장비가 다릅니다!
-- **현장품 (원물·액상)**: 단순희석 + 여과 → **GC-MS (12초)**
-- **소변 · 혈액 · 위내용물 (대사체 THC-COOH)**: **SPE + 0.22 μm 여과(필수!)** → **LC-MS/MS (18초)**`
+- **현장품 (원물·액상)**: 단순희석 → **GC-MS (12초 · 여과 불필요)**
+- **위내용물**: **LLE만 + 0.22 μm 여과(필수!)** → **LC-MS/MS (18초)**
+- **소변**: **LLE + 질소농축 + 0.22 μm 여과(필수!)** → **LC-MS/MS (18초)**
+- **혈액 (대사체 THC-COOH)**: **SPE + 질소농축 + 0.22 μm 여과(필수!)** → **LC-MS/MS (18초)**`
     },
     {
       exactKeywords: ['zol'],
@@ -868,11 +977,22 @@
           ]
         },
         {
-          tag: '소변·혈액·위내용물 (ZOL)',
+          tag: '위내용물 (ZOL · LLE만) / 소변 (LLE+질소농축)',
           warn: true,
           steps: [
-            { icon: 'case3_gastric', label: '소변·혈액·위내용물' },
+            { icon: 'urine', label: '위(LLE)·소변(LLE+농축)' },
+            { icon: 'lle', label: 'LLE (+소변농축)', highlight: true },
+            { icon: 'ptfe', label: '여과 필수!', highlight: true },
+            { icon: 'lcms', label: 'LC-MS/MS', highlight: true }
+          ]
+        },
+        {
+          tag: '혈액 (ZOL · SPE+질소농축+여과)',
+          warn: true,
+          steps: [
+            { icon: 'case2_blood', label: '혈액' },
             { icon: 'spe', label: 'SPE 정제', highlight: true },
+            { icon: 'nitrogen_evap', label: '질소농축', highlight: true },
             { icon: 'ptfe', label: '여과 필수!', highlight: true },
             { icon: 'lcms', label: 'LC-MS/MS', highlight: true }
           ]
@@ -880,7 +1000,9 @@
       ],
       body: `**졸피뎀(ZOL)**은 전 검체에서 **LC-MS/MS**로 분석하며 **0.22 μm 여과가 필수**입니다!
 - **현장품**: 단순희석 + 여과 → **LC-MS/MS**
-- **소변 · 혈액 · 위내용물**: SPE + 여과 → **LC-MS/MS**
+- **위내용물**: **LLE만** + 여과 → **LC-MS/MS**
+- **소변**: **LLE + 질소농축** + 여과 → **LC-MS/MS**
+- **혈액**: **SPE + 질소농축** + 여과 → **LC-MS/MS**
 - 💡 **성상 관찰 단서**: 위내용물에서 **백색 정제(알약) 조각**이 관찰됩니다.`
     },
     {
@@ -960,40 +1082,43 @@
       keywords: ['전체', '모든', '일괄', '표'],
       title: '약독물 8종 × 4종 검체 추출법·장비 일괄표 (32조합)',
       isMatrixTable: true,
-      body: '8종 약독물 × 4종 검체(현장품·소변·혈액·위내용물) 표준 추출법 및 분석장비 일괄표입니다.'
+      body: '8종 약독물 × 4종 검체(현장품·위내용물·소변·혈액) 표준 추출법 및 분석장비 일괄표입니다.'
     },
     {
-      exactKeywords: ['pump', 'source', 'liner', 'column'],
-      primaryKeywords: ['고장', '수리', '메인터넌스', '진공', '감도', '피크', '펌프', '소스', '라이너', '컬럼', '엔지니어'],
+      exactKeywords: ['고장', '수리', '메인터넌스', 'pump', 'source', 'liner', 'column'],
+      primaryKeywords: [
+        '고장', '수리', '메인터넌스', '진공', '감도', '피크', '펌프', '소스', '라이너', '컬럼', '엔지니어',
+        '분무', '노즐', '배압', '인터페이스', '니들', '가드', '콘', '억제기', '서프레서', '기포', '디개서', '카트리지', '검출 셀'
+      ],
       keywords: [],
-      title: 'GC-MS 고장 증상별 유저 메인터넌스 매뉴얼',
+      title: '분석 장비(GC-MS · LC-MS/MS · IC) 고장 유저 메인터넌스 매뉴얼',
+      keepBodyInRush: true,
       visualFlows: [
         {
-          tag: '진공 이상 / 감도 저하 (즉시 해결)',
+          tag: 'GC-MS 진공/감도/라이너/피크 (즉시 해결)',
           steps: [
-            { icon: 'gcms', label: '진공 이상' },
-            { icon: 'wrench', label: '펌프 교체', highlight: true },
-            { icon: 'gcms', label: '감도 저하' },
-            { icon: 'wrench', label: '소스 클리닝', highlight: true }
+            { icon: 'gcms', label: '진공→펌프' },
+            { icon: 'wrench', label: '감도→소스', highlight: true },
+            { icon: 'gcms', label: '간헐→라이너' },
+            { icon: 'wrench', label: '피크→컬럼', highlight: true }
           ]
         },
         {
-          tag: '간헐적 감도 저하 / 피크 이상 (즉시 해결)',
+          tag: 'LC-MS/MS & IC 고장 조치 (즉시 해결)',
           steps: [
-            { icon: 'gcms', label: '간헐적 감도↓' },
-            { icon: 'wrench', label: '라이너 교체', highlight: true },
-            { icon: 'gcms', label: '피크 이상' },
-            { icon: 'wrench', label: '컬럼 교체', highlight: true }
+            { icon: 'lcms', label: '노즐→니들 / 진공→펌프' },
+            { icon: 'wrench', label: '배압→가드 / 콘→클리닝', highlight: true },
+            { icon: 'ic', label: '억제기→재생 / 기포→디개서' },
+            { icon: 'wrench', label: '용리액→카트리지 / 셀→세척', highlight: true }
           ]
         }
       ],
-      body: `GC-MS 고장 발생 시 아래 매뉴얼대로 직접 수리하면 **즉시 복구**됩니다:
-- **진공 상태 이상** → **펌프 교체**
-- **감도 저하** → **소스 클리닝**
-- **간헐적 감도 저하** → **라이너 교체**
-- **피크 모양 이상** → **컬럼 교체**
+      body: `장비 고장 시 알맞은 메인터넌스를 선택하면 **소모품비 500만 원으로 즉시 복구**됩니다:
+- **GC-MS**: 진공→**펌프 교체** / 감도 저하→**소스 클리닝** / 간헐적 감도↓→**라이너 교체** / 피크 이상→**컬럼 교체**
+- **LC-MS/MS**: 분무 노즐 막힘→**ESI 니들 세척** / 배압 급등→**가드 컬럼 교체** / 진공→**펌프 교체** / 인터페이스 오염→**콘 클리닝**
+- **IC**: 억제기 효율↓→**서프레서 재생** / 기포 유입→**디개서 퍼지** / 용리액 농도→**카트리지 교체** / 검출 셀→**전도도 셀 세척**
 
-💡 직접 수리가 어렵다면 **엔지니어 콜**을 호출할 수 있으나, **실시간 1분(60초) 소요 + 출장 수리비 1,000만 원**이 차감됩니다.`
+💡 직접 수리가 어렵다면 **엔지니어 호출** 시 **실시간 60초 + 출장비 1,000만 원**으로 확실히 수리됩니다.`
     }
   ];
 
@@ -1023,7 +1148,7 @@
       rt: '전체 구간 광범위 간섭',
       ions: '다수 지방산/콜레스테롤 단편',
       lethal: '분석 트랩 (전처리 미흡 시 발생)',
-      desc: '혈액이나 위 내용물에 단순 희석만 적용하거나 필터 여과를 생략할 경우 GC 컬럼과 검출기를 오염시켜 목표 물질의 피크를 가려버립니다. LLE 또는 SPE 추출이 필수입니다.'
+      desc: '혈액이나 위 내용물에 단순 희석만 적용하거나 LC·IC 분석 시 필터 여과를 생략할 경우 컬럼과 검출기를 오염시켜 목표 물질의 피크를 가려버립니다. 생체 매트릭스에는 LLE 또는 SPE 추출이 필수입니다.'
     }
   ];
 
@@ -1039,15 +1164,15 @@
       id: 'honor_2',
       questFlag: 'quest2Done',
       type: '사건 특종 기사',
-      headline: '[단독] "피해자는 골초였다" 용의자 알리바이, 코티닌 비율 감식으로 붕괴!',
-      body: 'LLE 액상 분리 추출을 통해 혈중 니코틴 치사 농도(4.8 mg/L)와 극미량 코티닌(0.18 mg/L)을 동시에 검출, 단순 흡연이 아닌 급성 음독 타살임을 입증해 용의자의 거짓 알리바이를 무너뜨렸다.'
+      headline: '[단독] 위 내용물서 고농도 니코틴 검출! 경구 음독 정황 포착!',
+      body: '김동훈 감정관은 LLE(액상 분리 추출)로 복합 위 내용물의 방해 물질을 정교하게 걸러내 고농도 니코틴을 검출하며 피해자의 경구 음독 경로를 과학적으로 밝혀냈다.'
     },
     {
       id: 'honor_3',
       questFlag: 'quest3Done',
       type: '국과수 모범 표창장',
       headline: '🏆 표창장 — 약독물 감정관 김동훈',
-      body: '위 감정관은 고상 추출(SPE) 및 과학수사 기법을 통해 위 내용물 극미량 니코틴까지 완벽히 입증하여 사건의 전모를 밝힌 공로가 크므로 이에 표창합니다.'
+      body: '위 감정관은 SPE(고상 추출) + 질소농축 정밀 기법을 통해 혈중 니코틴 치사 농도(4.8 mg/L)와 극미량 코티닌(0.18 mg/L)을 동시에 입증하여 흡연 알리바이를 무너뜨린 공로가 크므로 표창합니다.'
     }
   ];
 
@@ -1134,6 +1259,16 @@
 
   window.NFS.data = {
     INITIAL_BUDGET,
+    PLAYER_NICKNAME_KEY,
+    DEFAULT_ANALYST_NAME,
+    getAnalystName,
+    setAnalystNameLocal,
+    applyAnalystName,
+    ANALYST_TITLES,
+    getReliabilityTitle,
+    getUnlockedTitleIds,
+    unlockTitlesForReliability,
+    getHighestUnlockedTitle,
     formatKRW,
     EQUIPMENT,
     ANALYZER_TYPES,
@@ -1145,6 +1280,8 @@
     RUSH_SUBSTANCES,
     getProtocol,
     GCMS_FAULTS,
+    MACHINE_FAULTS,
+    getMachineFaultCatalog,
     RECIPE_OPTIONS,
     QUESTS,
     POISON_CODEX,

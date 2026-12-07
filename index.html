@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=20261220" />
+  <link rel="stylesheet" href="css/style.css?v=20261240" />
 </head>
 <body>
   <div id="app">
@@ -25,11 +25,13 @@
           </div>
         </div>
         <div class="hud-right">
+          <button class="pixel-btn small" id="btn-hud-leaderboard" title="온라인 랭킹 / Google 계정">🏆</button>
           <button class="pixel-btn small" id="btn-pause" title="일시 정지 (P)">⏸</button>
           <button class="pixel-btn small" id="btn-inventory" title="인벤토리">🎒</button>
           <button class="pixel-btn small" id="btn-questlog" title="도감/퀘스트">📘</button>
           <button class="pixel-btn small" id="btn-sound" title="사운드 켜기/끄기">🔊</button>
           <button class="pixel-btn small" id="btn-save" title="저장">💾</button>
+          <span class="hud-badge time-badge" id="hud-game-time" title="현재 게임 시간">🕒 00:00</span>
         </div>
       </div>
 
@@ -38,6 +40,7 @@
         <span class="hud-badge power-badge hidden" id="hud-power">⚡ 0/6kW</span>
         <span class="hud-badge fridge-badge hidden" id="hud-fridge">🧊 0/12</span>
         <span class="hud-badge rate-badge hidden" id="hud-rate">⏱ 0.0/h</span>
+        <span class="hud-badge title-badge-pill hidden" id="hud-title-badge"></span>
         <span class="quest-pill" id="hud-quest">🎯 퀘스트 로딩중...</span>
       </div>
     </header>
@@ -46,29 +49,6 @@
     <div id="workspace-grid">
       <main id="game-stage">
         <canvas id="game-canvas" width="480" height="576"></canvas>
-
-        <!-- 타이틀 화면 오버레이 -->
-        <div id="title-screen" class="overlay-screen">
-          <div class="title-card pixel-panel">
-            <div class="title-tag">2D RETRO FORENSIC TYCOON</div>
-            <h1>국과수 타이쿤</h1>
-            <p class="subtitle">약독물 감정관 김동훈 · 모바일 피지컬 전략 RPG</p>
-            <div class="title-preview">
-              <canvas id="title-sprite-canvas" width="128" height="96"></canvas>
-              <div class="title-lore">
-                <p>예산 <strong>50억 원</strong>, 텅 빈 실험실.</p>
-                <p><strong>튜토리얼(니코틴)</strong>부터 실시간</p>
-                <p><strong>무한 감정 러시</strong>까지 정복하라!</p>
-              </div>
-            </div>
-            <div class="title-actions">
-              <button class="pixel-btn primary large" id="btn-new-game">▶ 튜토리얼 시작</button>
-              <button class="pixel-btn success large" id="btn-rush-start">⚡ 본편 러시 바로 시작</button>
-              <button class="pixel-btn large hidden" id="btn-continue-game">📂 이어하기</button>
-            </div>
-            <p class="controls-hint">화면 터치로 이동 &amp; 원탭 조작 &nbsp;|&nbsp; PC: WASD / 1~4 구역 전환 / Space</p>
-          </div>
-        </div>
 
         <!-- RPG 하단 대화창 -->
         <div id="dialogue-box" class="pixel-panel hidden" role="dialog" aria-live="polite">
@@ -107,6 +87,42 @@
       </div>
     </div>
 
+    <!-- 타이틀 화면 오버레이 (모바일 뷰포트 잘림 방지를 위해 #app 최상위 배치) -->
+    <div id="title-screen" class="overlay-screen">
+      <div class="title-card pixel-panel">
+        <div class="title-tag">2D RETRO FORENSIC TYCOON</div>
+        <h1>국과수 타이쿤</h1>
+        <p class="subtitle" id="title-subtitle">약독물 감정관 김동훈 · 모바일 피지컬 전략 RPG</p>
+        <div class="title-preview">
+          <canvas id="title-sprite-canvas" width="128" height="96"></canvas>
+          <div class="title-lore">
+            <p>예산 <strong>50억 원</strong>, 텅 빈 실험실.</p>
+            <p><strong>튜토리얼(니코틴)</strong>부터 실시간</p>
+            <p><strong>무한 감정 러시</strong>까지 정복하라!</p>
+          </div>
+        </div>
+        <div class="title-nick-bar">
+          <label for="title-nickname-input" class="title-nick-label">🪪 감정관 이름</label>
+          <input id="title-nickname-input" class="title-nick-input" type="text" maxlength="20" placeholder="닉네임 입력 (기본: 김동훈)" />
+          <button class="pixel-btn small primary" id="btn-save-nickname" type="button">✔ 적용</button>
+        </div>
+        <div class="title-actions">
+          <button class="pixel-btn primary large" id="btn-new-game">▶ 튜토리얼 시작</button>
+          <button class="pixel-btn success large" id="btn-rush-start">⚡ 본편 러시 바로 시작</button>
+          <button class="pixel-btn large hidden" id="btn-continue-game">📂 이어하기</button>
+          <button class="pixel-btn large" id="btn-leaderboard">🏆 온라인 랭킹 &amp; 내 기록</button>
+        </div>
+        <div class="title-auth-bar" id="title-auth-bar">
+          <span class="auth-status-text" id="title-auth-status">☁️ 자동 온라인 기록 연결 중...</span>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="pixel-btn small" id="btn-edit-nickname">✏️ 닉네임</button>
+            <button class="pixel-btn small primary" id="btn-google-auth">🔑 Google 연동</button>
+          </div>
+        </div>
+        <p class="controls-hint">화면 터치로 이동 &amp; 원탭 조작 &nbsp;|&nbsp; PC: WASD / 1~4 구역 전환 / Space</p>
+      </div>
+    </div>
+
     <!-- 일시 정지 오버레이 -->
     <div id="pause-overlay" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-label="일시 정지">
       <div class="pause-card pixel-panel">
@@ -125,13 +141,15 @@
   <!-- 글로벌 리치 툴팁 -->
   <div id="ui-tooltip" class="pixel-panel hidden" role="tooltip"></div>
 
-  <script defer src="js/audio.js?v=20261220"></script>
-  <script defer src="js/data.js?v=20261220"></script>
-  <script defer src="js/sprites.js?v=20261220"></script>
-  <script defer src="js/maps.js?v=20261220"></script>
-  <script defer src="js/tycoon.js?v=20261220"></script>
-  <script defer src="js/minigames.js?v=20261220"></script>
-  <script defer src="js/ui.js?v=20261220"></script>
-  <script defer src="js/engine.js?v=20261220"></script>
+  <script defer src="js/audio.js?v=20261240"></script>
+  <script defer src="js/difficulty.js?v=20261240"></script>
+  <script defer src="js/data.js?v=20261240"></script>
+  <script defer src="js/sprites.js?v=20261240"></script>
+  <script defer src="js/maps.js?v=20261240"></script>
+  <script defer src="js/tycoon.js?v=20261240"></script>
+  <script defer src="js/minigames.js?v=20261240"></script>
+  <script defer src="js/ui.js?v=20261240"></script>
+  <script defer src="js/engine.js?v=20261240"></script>
+  <script type="module" src="js/firebase.js?v=20261240"></script>
 </body>
 </html>

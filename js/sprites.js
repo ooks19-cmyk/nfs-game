@@ -310,6 +310,8 @@
       ctx.fillRect(x + 11, y + 10, 22, 12);
       const ledColor = isFault
         ? Math.floor(tick / 8) % 2 === 0 ? '#ef4444' : '#7f1d1d'
+        : isRepairing
+        ? Math.floor(tick / 10) % 2 === 0 ? '#38bdf8' : '#facc15'
         : contaminated
         ? '#f97316'
         : isRunning && Math.floor(tick / 6) % 2 === 0
@@ -320,12 +322,12 @@
       // MS 검출기
       ctx.fillStyle = '#e2e8f0';
       ctx.fillRect(x + 39, y + 10, 24, 24);
-      ctx.fillStyle = isFault ? '#ef4444' : '#0ea5e9';
+      ctx.fillStyle = isFault ? '#ef4444' : isRepairing ? '#facc15' : '#0ea5e9';
       ctx.fillRect(x + 43, y + 14, 16, 8);
       // 워크스테이션 모니터
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(x + 66, y + 4, 22, 20);
-      ctx.fillStyle = isFault ? '#ef4444' : isRunning ? '#38bdf8' : '#10b981';
+      ctx.fillStyle = isFault ? '#ef4444' : isRepairing ? '#facc15' : isRunning ? '#38bdf8' : '#10b981';
       ctx.fillRect(x + 69, y + 7, 16, 12);
     } else if (typeId === 'lcms') {
       // LC-MS/MS 트윈 타워 + 용매병
@@ -340,14 +342,20 @@
       // 텐덤 MS 챔버
       ctx.fillStyle = '#cbd5e1';
       ctx.fillRect(x + 34, y + 8, 30, 26);
-      ctx.fillStyle = isFault ? '#ef4444' : '#6366f1';
+      ctx.fillStyle = isFault ? '#ef4444' : isRepairing ? '#facc15' : '#6366f1';
       ctx.fillRect(x + 38, y + 12, 22, 10);
-      ctx.fillStyle = isRunning && Math.floor(tick / 6) % 2 === 0 ? '#4ade80' : '#38bdf8';
+      ctx.fillStyle = isFault
+        ? '#ef4444'
+        : isRepairing
+        ? Math.floor(tick / 10) % 2 === 0 ? '#facc15' : '#38bdf8'
+        : isRunning && Math.floor(tick / 6) % 2 === 0
+        ? '#4ade80'
+        : '#38bdf8';
       ctx.fillRect(x + 38, y + 25, 8, 4);
       // 모니터
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(x + 67, y + 4, 22, 20);
-      ctx.fillStyle = isFault ? '#ef4444' : '#818cf8';
+      ctx.fillStyle = isFault ? '#ef4444' : isRepairing ? '#facc15' : isRunning ? '#38bdf8' : '#818cf8';
       ctx.fillRect(x + 70, y + 7, 16, 12);
     } else if (typeId === 'ic') {
       // IC 이온크로마토그래프
@@ -360,12 +368,18 @@
       ctx.fillRect(x + 23, y + 1, 8, 6);
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(x + 14, y + 12, 28, 10);
-      ctx.fillStyle = isFault ? '#ef4444' : '#22d3ee';
+      ctx.fillStyle = isFault
+        ? '#ef4444'
+        : isRepairing
+        ? Math.floor(tick / 10) % 2 === 0 ? '#facc15' : '#38bdf8'
+        : isRunning && Math.floor(tick / 6) % 2 === 0
+        ? '#4ade80'
+        : '#22d3ee';
       ctx.fillRect(x + 17, y + 15, 22, 4);
       // 전도도 검출기 & 모니터
       ctx.fillStyle = '#cbd5e1';
       ctx.fillRect(x + 54, y + 10, 32, 24);
-      ctx.fillStyle = isFault ? '#ef4444' : '#06b6d4';
+      ctx.fillStyle = isFault ? '#ef4444' : isRepairing ? '#facc15' : isRunning ? '#38bdf8' : '#06b6d4';
       ctx.fillRect(x + 58, y + 13, 24, 10);
     }
 
@@ -552,11 +566,26 @@
 
         if (machine) {
           drawAnalyzerBody(ctx, x, y, w, h, machine.typeId, machine.status, machine.contaminated, tick);
-          if (machine.status === 'running' && machine.totalSec > 0) {
+          const lv = machine.level || 1;
+          if (lv > 1) {
+            ctx.fillStyle = lv >= 5 ? '#78350f' : '#0f172a';
+            ctx.fillRect(x + w - 18, y + 2, 16, 10);
+            ctx.fillStyle = lv >= 5 ? '#fde047' : '#38bdf8';
+            ctx.font = 'bold 8px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(`L${lv}`, x + w - 10, y + 10);
+            ctx.textAlign = 'left';
+          }
+          if (
+            machine.totalSec > 0 &&
+            (machine.status === 'running' ||
+              ((machine.status === 'fault' || machine.status === 'repairing') && machine.elapsedSec > 0))
+          ) {
             const pct = Math.min(1, machine.elapsedSec / machine.totalSec);
             ctx.fillStyle = '#0f172a';
             ctx.fillRect(x + 6, y + h - 8, w - 12, 6);
-            ctx.fillStyle = '#4ade80';
+            ctx.fillStyle =
+              machine.status === 'fault' ? '#ef4444' : machine.status === 'repairing' ? '#38bdf8' : '#4ade80';
             ctx.fillRect(x + 7, y + h - 7, Math.floor((w - 14) * pct), 4);
           } else if (machine.status === 'ready_pickup') {
             drawPickupBadge(ctx, x, y, w, tick);
