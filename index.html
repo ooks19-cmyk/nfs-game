@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>국과수 타이쿤 : 약독물 감정관 김동훈</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css?v=20261220" />
+</head>
+<body>
+  <div id="app">
+    <!-- 상단 고정 HUD 바 (모바일 세로 2행 컴팩트) -->
+    <header id="hud-bar" class="pixel-panel hidden">
+      <div class="hud-row hud-row-top">
+        <div class="hud-left">
+          <span class="hud-badge location-badge" id="hud-location">📍 사무실</span>
+          <div class="rel-wrap hidden" id="hud-reliability-wrap" title="신뢰도 80.0% 이하 도달 시 업무정지(게임오버)">
+            <span class="rel-label">신뢰 <strong id="hud-reliability">90.0%</strong></span>
+            <div class="rel-bar-track">
+              <div class="rel-bar-fill" id="hud-rel-fill" style="width:90%"></div>
+              <div class="rel-danger-line" title="게임오버 경계선 (80%)"></div>
+            </div>
+          </div>
+        </div>
+        <div class="hud-right">
+          <button class="pixel-btn small" id="btn-pause" title="일시 정지 (P)">⏸</button>
+          <button class="pixel-btn small" id="btn-inventory" title="인벤토리">🎒</button>
+          <button class="pixel-btn small" id="btn-questlog" title="도감/퀘스트">📘</button>
+          <button class="pixel-btn small" id="btn-sound" title="사운드 켜기/끄기">🔊</button>
+          <button class="pixel-btn small" id="btn-save" title="저장">💾</button>
+        </div>
+      </div>
+
+      <div class="hud-row hud-row-bottom">
+        <span class="hud-badge budget-badge" id="hud-budget">💰 50억</span>
+        <span class="hud-badge power-badge hidden" id="hud-power">⚡ 0/6kW</span>
+        <span class="hud-badge fridge-badge hidden" id="hud-fridge">🧊 0/12</span>
+        <span class="hud-badge rate-badge hidden" id="hud-rate">⏱ 0.0/h</span>
+        <span class="quest-pill" id="hud-quest">🎯 퀘스트 로딩중...</span>
+      </div>
+    </header>
+
+    <!-- 메인 게임 스테이지 + 하단 전술 대시보드 래퍼 -->
+    <div id="workspace-grid">
+      <main id="game-stage">
+        <canvas id="game-canvas" width="480" height="576"></canvas>
+
+        <!-- 타이틀 화면 오버레이 -->
+        <div id="title-screen" class="overlay-screen">
+          <div class="title-card pixel-panel">
+            <div class="title-tag">2D RETRO FORENSIC TYCOON</div>
+            <h1>국과수 타이쿤</h1>
+            <p class="subtitle">약독물 감정관 김동훈 · 모바일 피지컬 전략 RPG</p>
+            <div class="title-preview">
+              <canvas id="title-sprite-canvas" width="128" height="96"></canvas>
+              <div class="title-lore">
+                <p>예산 <strong>50억 원</strong>, 텅 빈 실험실.</p>
+                <p><strong>튜토리얼(니코틴)</strong>부터 실시간</p>
+                <p><strong>무한 감정 러시</strong>까지 정복하라!</p>
+              </div>
+            </div>
+            <div class="title-actions">
+              <button class="pixel-btn primary large" id="btn-new-game">▶ 튜토리얼 시작</button>
+              <button class="pixel-btn success large" id="btn-rush-start">⚡ 본편 러시 바로 시작</button>
+              <button class="pixel-btn large hidden" id="btn-continue-game">📂 이어하기</button>
+            </div>
+            <p class="controls-hint">화면 터치로 이동 &amp; 원탭 조작 &nbsp;|&nbsp; PC: WASD / 1~4 구역 전환 / Space</p>
+          </div>
+        </div>
+
+        <!-- RPG 하단 대화창 -->
+        <div id="dialogue-box" class="pixel-panel hidden" role="dialog" aria-live="polite">
+          <div class="dialogue-portrait-wrap">
+            <canvas id="dialogue-portrait" width="64" height="64"></canvas>
+          </div>
+          <div class="dialogue-body">
+            <div class="dialogue-speaker" id="dialogue-speaker">김동훈</div>
+            <div class="dialogue-text" id="dialogue-text"></div>
+            <div class="dialogue-choices hidden" id="dialogue-choices"></div>
+          </div>
+          <button class="dialogue-next" id="dialogue-next-btn" title="다음 (Space / Enter)">▼</button>
+        </div>
+      </main>
+
+      <!-- 하단 실시간 전술 대시보드 (스타크래프트 콘솔) -->
+      <section id="tactical-dock" class="pixel-panel hidden" aria-label="전술 대시보드">
+        <div id="room-tabs" class="room-tabs">
+          <button class="room-tab-btn active" data-room="office">1 사무실</button>
+          <button class="room-tab-btn" data-room="lab">2 1실험실</button>
+          <button class="room-tab-btn locked" data-room="lab2">3 2실험실 🔒</button>
+          <button class="room-tab-btn locked" data-room="utility">4 설비동 🔒</button>
+        </div>
+        <div id="dock-body" class="dock-body"></div>
+      </section>
+    </div>
+
+    <!-- 모달 레이어 (PC OS / 전처리 레시피 / GC-MS / 인벤토리 / 도감 / 게임오버) -->
+    <div id="modal-backdrop" class="hidden">
+      <div id="modal-window" class="pixel-panel">
+        <div class="modal-header">
+          <span id="modal-title">창 제목</span>
+          <button class="pixel-btn danger small" id="modal-close-btn">✕ 닫기</button>
+        </div>
+        <div id="modal-content"></div>
+      </div>
+    </div>
+
+    <!-- 일시 정지 오버레이 -->
+    <div id="pause-overlay" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-label="일시 정지">
+      <div class="pause-card pixel-panel">
+        <div style="font-size:20px;font-weight:900;color:#fde047;margin-bottom:6px;">⏸ 일시 정지</div>
+        <p style="font-size:12.5px;color:#cbd5e1;line-height:1.5;margin-bottom:14px;">
+          모든 의뢰 타이머, 장비·실험대 가동, 이동 입력이 정지되었습니다.
+        </p>
+        <button class="pixel-btn success large" id="btn-resume-game">▶ 게임 계속하기 (P)</button>
+      </div>
+    </div>
+
+    <!-- 알림 토스트 -->
+    <div id="toast-container"></div>
+  </div>
+
+  <!-- 글로벌 리치 툴팁 -->
+  <div id="ui-tooltip" class="pixel-panel hidden" role="tooltip"></div>
+
+  <script defer src="js/audio.js?v=20261220"></script>
+  <script defer src="js/data.js?v=20261220"></script>
+  <script defer src="js/sprites.js?v=20261220"></script>
+  <script defer src="js/maps.js?v=20261220"></script>
+  <script defer src="js/tycoon.js?v=20261220"></script>
+  <script defer src="js/minigames.js?v=20261220"></script>
+  <script defer src="js/ui.js?v=20261220"></script>
+  <script defer src="js/engine.js?v=20261220"></script>
+</body>
+</html>
