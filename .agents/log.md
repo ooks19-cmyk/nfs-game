@@ -352,3 +352,17 @@
   - `.agents/log.md`
 - **검증 결과**: `node --check` (`tycoon.js`, `ui.js`) 통과, Node `vm` 단위 어설션(`getAverageCasesPerHour` 경계·표준 케이스 5종) 통과
 - **최종 상태**: 완료
+
+
+## 2026-12-07 17:39 KST
+- **요청 요약**: GitHub 원격 저장소(`https://github.com/ooks19-cmyk/nfs-game.git`) 연결
+- **수행 내용**:
+  - `.gitignore` 생성 (`desktop.ini`, `Thumbs.db`, `.DS_Store`, `*.tmp`, `*.bak`, `node_modules/`)
+  - 로컬 Git 저장소 `main` 브랜치 초기화 (`git init -b main`), 원격 `origin` 등록(`https://github.com/ooks19-cmyk/nfs-game.git`), 저장소 로컬 사용자(`user.name: ooks19-cmyk`, `user.email: ooks19-cmyk@users.noreply.github.com`) 설정
+  - 전체 프로젝트 14개 파일 초기 커밋(`f3c9b95`) 생성 후 `git push -u origin main`으로 원격 푸시 및 브랜치 추적 설정
+- **변경 파일**:
+  - `.gitignore` (신규)
+  - `.agents/progress.md`
+  - `.agents/log.md`
+- **검증 결과**: `git remote -v`, `git status -sb`(`## main...origin/main`), `git ls-remote --heads origin`(`refs/heads/main`) 정상 일치 확인
+- **최종 상태**: 완료
