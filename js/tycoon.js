@@ -568,7 +568,10 @@
           missingQc: Boolean(batch.missingQc),
           purityPct: typeof batch.purityPct === 'number' ? batch.purityPct : pt.perfectPurity,
           analyzerType: batch.analyzerType,
-          extraction: batch.extraction
+          extraction: batch.extraction,
+          useFilter: Boolean(batch.useFilter),
+          useConc: Boolean(batch.useConc),
+          summaryLabel: batch.summaryLabel || ''
         };
       }
     }

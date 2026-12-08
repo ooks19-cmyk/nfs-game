@@ -1627,13 +1627,30 @@
           ? window.NFS.tycoon.getDifficulty().reliability.gameOverThreshold
           : 80.0;
 
+      const prepNamesMap = { simple_dilution: '단순희석', lle: 'LLE', spe: 'SPE', deprotein: '제단백' };
+      const eqNamesMap = { gcms: 'GC-MS', lcms: 'LC-MS/MS', ic: 'IC' };
+      const formatAppliedBuild = (c) => {
+        const m = c.batchMeta || {};
+        if (m.summaryLabel) return m.summaryLabel;
+        const prep = prepNamesMap[m.extraction] || m.extraction || '?';
+        const conc = m.useConc ? '+질소농축' : '';
+        const filt = m.useFilter ? '+여과' : '';
+        const eq = eqNamesMap[m.analyzerType] || (m.analyzerType ? m.analyzerType.toUpperCase() : '?');
+        return `${prep}${conc}${filt} → ${eq}`;
+      };
+      const misjudgedCases = (state.cases || []).filter((c) => {
+        if (c.status !== 'completed') return false;
+        const m = c.batchMeta || {};
+        return Boolean(m.wrongBuild || m.lcmsNoFilter);
+      });
+
       this.openModal('🚨 국과수 특별감사 — 업무정지 (GAME OVER)', (root) => {
         const myModalToken = this.modalToken;
         this.modalLocked = true;
         const closeBtn = document.getElementById('modal-close-btn');
         if (closeBtn) closeBtn.classList.add('hidden');
         root.innerHTML = `
-          <div style="display:flex;flex-direction:column;gap:14px;text-align:center;padding:8px;">
+          <div style="display:flex;flex-direction:column;gap:12px;text-align:center;padding:8px;">
             <div style="font-size:18px;font-weight:900;color:#f87171;">
               신뢰도 ${(state.reliability || 0).toFixed(1)}% (${gameOverThreshold.toFixed(1)}% 이하 하락)
             </div>
@@ -1650,6 +1667,38 @@
                   ? `<span class="title-badge-pill tier-${peakTitle.tier}">${peakTitle.icon} ${escapeHtml(peakTitle.name)}</span> <span style="font-size:11px;color:#93c5fd;">(최고 ${peakRel.toFixed(1)}%)</span>`
                   : `<span style="color:#94a3b8;">없음 (최고 ${peakRel.toFixed(1)}% · 95%↑ 획득)</span>`
               }</div>
+            </div>
+            <div style="background:#101829;border:1px solid ${misjudgedCases.length > 0 ? '#ef4444' : '#334770'};border-radius:5px;padding:10px;text-align:left;font-size:12px;">
+              <div style="font-weight:900;color:${misjudgedCases.length > 0 ? '#fca5a5' : '#4ade80'};margin-bottom:${misjudgedCases.length > 0 ? '6px' : '0'};">
+                ${
+                  misjudgedCases.length > 0
+                    ? `❌ 빌드 오판 내역 (${misjudgedCases.length}건)`
+                    : '✅ 빌드 오판 내역: 0건 (프로토콜 선택 완벽)'
+                }
+              </div>
+              ${
+                misjudgedCases.length > 0
+                  ? `<div style="display:flex;flex-direction:column;gap:6px;max-height:145px;overflow-y:auto;">
+                      ${misjudgedCases
+                        .map((c) => {
+                          const applied = formatAppliedBuild(c);
+                          const expected = (c.protocol && c.protocol.label) || '-';
+                          const tag = c.batchMeta && c.batchMeta.lcmsNoFilter ? '미여과 오판' : '빌드 오판';
+                          return `
+                            <div style="background:#1c1218;border:1px solid #7f1d1d;border-radius:4px;padding:6px 8px;line-height:1.45;">
+                              <div style="font-weight:800;color:#fecaca;">
+                                ${escapeHtml(c.id)} · ${escapeHtml(c.sampleName)}(${escapeHtml(c.substanceName)})
+                                <span style="font-size:10.5px;color:#f87171;">[${tag}]</span>
+                              </div>
+                              <div style="color:#fca5a5;">• 선택: ${escapeHtml(applied)}</div>
+                              <div style="color:#86efac;">• 정답: ${escapeHtml(expected)}</div>
+                            </div>
+                          `;
+                        })
+                        .join('')}
+                    </div>`
+                  : ''
+              }
             </div>
             <div class="cloud-save-box" id="gameover-cloud-box">
               <span>☁️ 온라인 기록 상태 확인 중...</span>

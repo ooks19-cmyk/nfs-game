@@ -203,7 +203,7 @@
           lcmsNoFilter,
           missingQc: missingQcFlag,
           purityPct: prepPurity,
-          summaryLabel: `${selPrep.toUpperCase()}${useConc ? '+질소농축' : ''}${useFilter ? '+여과' : ''} → ${analyzerMeta ? analyzerMeta.shortName : selAnalyzer}`
+          summaryLabel: `${PREP_LABEL_MAP[selPrep] || selPrep.toUpperCase()}${useConc ? '+질소농축' : ''}${useFilter ? '+여과' : ''} → ${analyzerMeta ? analyzerMeta.shortName : selAnalyzer}`
         };
       };
 

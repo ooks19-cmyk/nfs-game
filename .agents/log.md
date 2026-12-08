@@ -839,3 +839,22 @@
   - `.agents/log.md`
 - **검증 결과**: `node --check` 전체 10개 JS 파일 통과, `verify_fault_purity.js`·`verify_all_bugfixes.js`·`verify_tutorial_unified.js`·`verify_gcms_nofilter_and_bugs.js`·`verify_back_navigation.js` 통과, `GAMEOVER_SAVE_PURGE_OK`(저장 → 게임오버 시 `localStorage` 폐기·버튼 숨김, 기존 `gameOver` 저장본 재검출 폐기) 확인
 - **최종 상태**: 완료
+
+
+
+## 2026-12-08 18:56 KST
+- **요청 요약**: 마지막 게임오버 화면에서 빌드 오판한 건을 출력
+- **수행 내용**:
+  - `js/minigames.js`: `buildBatch()`의 `summaryLabel`을 `PREP_LABEL_MAP` 기반 한글 빌드 요약(`단순희석 → GC-MS` 등)으로 통일
+  - `js/tycoon.js`: `injectBatchToMachine()`에서 `c.batchMeta`에 `useFilter`, `useConc`, `summaryLabel`을 함께 저장하도록 보강
+  - `js/ui.js`: `openGameOverModal()`에서 `status === 'completed'` 및 `batchMeta.wrongBuild || batchMeta.lcmsNoFilter`인 케이스를 집계해 `❌ 빌드 오판 내역 (N건)` 카드(사건번호·검체·물질, `[빌드 오판]`/`[미여과 오판]` 태그, `선택` 빌드 vs `정답` 프로토콜, 스크롤 목록 / 0건 시 완벽 처리 안내)를 출력
+  - `index.html`: 캐시 버스터 `?v=20261244` 갱신
+- **변경 파일**:
+  - `js/minigames.js`
+  - `js/tycoon.js`
+  - `js/ui.js`
+  - `index.html`
+  - `.agents/progress.md`
+  - `.agents/log.md`
+- **검증 결과**: `node --check` 전체 10개 JS 파일 통과, 5종 회귀 테스트 및 `GAMEOVER_WRONG_BUILD_LIST_OK`(0건·2건 `CASE-102`/`CASE-103` 선택/정답 출력) 통과
+- **최종 상태**: 완료
