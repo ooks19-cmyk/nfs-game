@@ -801,3 +801,41 @@
   - `.agents/log.md`
 - **검증 결과**: `manifest.webmanifest` JSON 검증, PNG 5종 실해상도(`192×192`, `512×512`, `180×180`, `32×32`) 확인, `http://localhost:8765/`에서 `index.html`·`manifest.webmanifest`·`icons/*.png` 모두 HTTP `200` 확인 (`PWA_VERIFY_OK`)
 - **최종 상태**: 완료
+
+
+
+## 2026-12-08 16:46 KST
+- **요청 요약**: 게임 중 뒤로가기 시 활성창이 있으면 창을 닫고, 활성창이 없으면 종료 전 확인 후 종료하도록 개선
+- **수행 내용**:
+  - `js/ui.js`: `exitConfirmOpen` 플래그(`openModal`/`closeModal` 연동)와 `openExitConfirmModal()`(`▶ 계속하기`, `🏠 타이틀 화면으로`, `🚪 게임 종료`, 저장 안내) 추가
+  - `js/engine.js`: History API 기반 뒤로가기 가드(`armBackGuard()`, `pointerdown`/`keydown` 사용자 제스처 재등록 포함) 및 `handleBackNavigation()` 구현:
+    1. 일시정지 오버레이(`this.paused`) 열려 있으면 일시정지 해제
+    2. 종료 확인 창이 열려 있으면 취소로 닫기
+    3. 활성 모달(`ui.modalOpen`)이 열려 있으면 닫기(게임오버 중 랭킹 보기는 결과창 복귀)
+    4. 콜백/선택지/컷신이 아닌 단순 안내 대화창이 열려 있으면 닫기
+    5. 활성창이 없으면 `openExitConfirmModal()` 표시(확인 대기 중 게임 시간/이동/경찰 애니메이션 정지) 후 `[🚪 게임 종료]` 선택 시 가드 해제 및 이탈(`confirmAppExit()`)
+    - 공통 `returnToTitleScreen()` 추출로 타이틀 복귀 정리 일원화
+  - `index.html`: 캐시 버스터 `?v=20261242` 갱신
+- **변경 파일**:
+  - `js/ui.js`
+  - `js/engine.js`
+  - `index.html`
+  - `.agents/progress.md`
+  - `.agents/log.md`
+- **검증 결과**: `node --check` 전체 10개 JS 파일 통과, `verify_fault_purity.js`·`verify_all_bugfixes.js`·`verify_tutorial_unified.js`·`verify_gcms_nofilter_and_bugs.js`·`verify_back_navigation.js` 모두 종료 코드 `0`(`PASS`) 및 `http://localhost:8765/js/engine.js` HTTP `200` 확인
+- **최종 상태**: 완료
+
+
+
+## 2026-12-08 16:50 KST
+- **요청 요약**: 이어하기 데이터(`nfs_game_save_v2`)는 게임 오버 시 폐기되도록 처리
+- **수행 내용**:
+  - `js/engine.js`: `clearSavedGame()` 추가 및 게임 오버 감지 시(`this.started && this.state.gameOver && !this.gameOverHandled`) 저장 데이터 즉시 삭제·`[이어하기]` 버튼 숨김; `updateContinueButtonVisibility()`와 `loadGame()`에서도 기존 `gameOver: true` 저장본을 자동 폐기하도록 방어 보완
+  - `index.html`: 캐시 버스터 `?v=20261243` 갱신
+- **변경 파일**:
+  - `js/engine.js`
+  - `index.html`
+  - `.agents/progress.md`
+  - `.agents/log.md`
+- **검증 결과**: `node --check` 전체 10개 JS 파일 통과, `verify_fault_purity.js`·`verify_all_bugfixes.js`·`verify_tutorial_unified.js`·`verify_gcms_nofilter_and_bugs.js`·`verify_back_navigation.js` 통과, `GAMEOVER_SAVE_PURGE_OK`(저장 → 게임오버 시 `localStorage` 폐기·버튼 숨김, 기존 `gameOver` 저장본 재검출 폐기) 확인
+- **최종 상태**: 완료

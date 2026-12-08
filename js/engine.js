@@ -75,16 +75,155 @@
       this.uiSyncTimer = 0;
       this.gameOverHandled = false;
       this.paused = false;
+      this.allowExitNavigation = false;
 
       this.bindInputs();
+      this.bindBackNavigation();
       this.initTitleScreen();
       requestAnimationFrame((ts) => this.loop(ts));
+    }
+
+    armBackGuard() {
+      if (this.allowExitNavigation || typeof window === 'undefined' || !window.history || !window.history.pushState) {
+        return;
+      }
+      try {
+        const st = window.history.state;
+        if (st && st.nfsGuard === true) return;
+        if (!st || !st.nfsBase) {
+          window.history.replaceState({ ...(st && typeof st === 'object' ? st : {}), nfsBase: true }, '');
+        }
+        window.history.pushState({ nfsGuard: true }, '');
+      } catch (e) {}
+    }
+
+    bindBackNavigation() {
+      if (typeof window === 'undefined' || !window.history || !window.history.pushState) return;
+      this.armBackGuard();
+      const onGesture = () => this.armBackGuard();
+      window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
+      window.addEventListener('keydown', onGesture, { capture: true, passive: true });
+      window.addEventListener('popstate', () => this.handleBackNavigation());
+    }
+
+    handleBackNavigation() {
+      if (this.allowExitNavigation) return;
+      const ui = window.NFS.ui;
+      this.armBackGuard();
+      if (!ui) return;
+
+      // 1. 일시 정지 오버레이(z-index 최상단)가 열려 있으면 우선 닫기
+      if (this.paused) {
+        window.NFS.audio.confirm();
+        this.togglePause(false);
+        return;
+      }
+
+      // 2. 종료 확인 창이 이미 열려 있으면 취소로 닫기
+      if (ui.exitConfirmOpen) {
+        window.NFS.audio.confirm();
+        ui.closeModal(true);
+        return;
+      }
+
+      // 3. 게임 내 활성 모달창이 있으면 닫기 (게임오버 중 랭킹 보기는 결과창으로 복귀)
+      if (ui.modalOpen) {
+        const backBtn = document.getElementById('btn-lb-back');
+        if (backBtn) {
+          window.NFS.audio.confirm();
+          backBtn.click();
+          return;
+        }
+        if (!ui.modalLocked) {
+          window.NFS.audio.confirm();
+          ui.closeModal();
+          return;
+        }
+        return;
+      }
+
+      // 4. 콜백/선택지/컷신이 아닌 단순 안내 대화창이 열려 있으면 닫기
+      if (
+        ui.isDialogueActive &&
+        ui.isDialogueActive() &&
+        !this.cutsceneLock &&
+        !ui.onDialogueComplete &&
+        !(ui.currentLine && ui.currentLine.choices && ui.currentLine.choices.length > 0)
+      ) {
+        window.NFS.audio.confirm();
+        ui.closeDialogue();
+        return;
+      }
+
+      // 5. 활성창이 없으면 종료 전 확인 창 표시
+      window.NFS.audio.confirm();
+      ui.openExitConfirmModal({
+        inGame: this.started && !this.state.gameOver,
+        onCancel: () => this.armBackGuard(),
+        onReturnTitle: () => {
+          this.returnToTitleScreen();
+          this.armBackGuard();
+        },
+        onConfirmExit: () => this.confirmAppExit()
+      });
+    }
+
+    confirmAppExit() {
+      this.allowExitNavigation = true;
+      window.NFS.audio.stopBGM();
+      try {
+        window.close();
+      } catch (e) {}
+      if (window.history && typeof window.history.go === 'function') {
+        try {
+          const stepsBack = window.history.length > 2 ? -2 : -1;
+          window.history.go(stepsBack);
+        } catch (e) {}
+      }
+      if (window.NFS.ui && window.NFS.ui.toast) {
+        window.NFS.ui.toast('👋 브라우저 또는 앱 창을 닫거나 뒤로가기를 한 번 더 누르면 종료됩니다.');
+      }
+    }
+
+    returnToTitleScreen() {
+      this.started = false;
+      this.cutsceneLock = false;
+      this.newsFlashTimer = 0;
+      this.autoPath = [];
+      this.pendingInteract = null;
+      this.keys = {};
+      this.codes = {};
+      this.togglePause(false);
+      if (window.NFS.ui) {
+        if (window.NFS.ui.closeDialogue) window.NFS.ui.closeDialogue();
+        if (window.NFS.ui.modalOpen) window.NFS.ui.closeModal(true);
+      }
+      window.NFS.audio.stopBGM();
+      this.updateContinueButtonVisibility();
+      document.getElementById('hud-bar').classList.add('hidden');
+      document.getElementById('tactical-dock').classList.add('hidden');
+      document.getElementById('title-screen').classList.remove('hidden');
+    }
+
+    clearSavedGame() {
+      try {
+        localStorage.removeItem(SAVE_KEY);
+      } catch (e) {}
+      this.updateContinueButtonVisibility();
     }
 
     updateContinueButtonVisibility() {
       let hasSave = false;
       try {
-        hasSave = Boolean(localStorage.getItem(SAVE_KEY));
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !parsed.gameOver) {
+            hasSave = true;
+          } else {
+            localStorage.removeItem(SAVE_KEY);
+          }
+        }
       } catch (e) {
         hasSave = false;
       }
@@ -532,6 +671,12 @@
         if (!raw) return;
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object') throw new Error('invalid save');
+        if (parsed.gameOver) {
+          this.clearSavedGame();
+          window.NFS.audio.error();
+          window.NFS.ui.toast('⚠ 게임 오버 기록의 이어하기 데이터는 폐기되었습니다.');
+          return;
+        }
         const base = createInitialState();
         this.state = Object.assign(base, parsed);
         this.state.flags = Object.assign(base.flags, parsed.flags || {});
@@ -769,7 +914,11 @@
         const startY = pol.y;
         let prog = 0;
         const anim = setInterval(() => {
-          if (this.paused) return;
+          if (!this.started) {
+            clearInterval(anim);
+            return;
+          }
+          if (this.paused || (window.NFS.ui && window.NFS.ui.exitConfirmOpen)) return;
           prog += 0.2;
           pol.px = startX + (target.x - startX) * Math.min(1, prog);
           pol.py = startY + (target.y - startY) * Math.min(1, prog);
@@ -1351,7 +1500,7 @@
 
     /* ================= 메인 게임 루프 & 렌더링 ================= */
     update(dtSec) {
-      if (this.paused) {
+      if (this.paused || (window.NFS.ui && window.NFS.ui.exitConfirmOpen)) {
         this.keys = {};
         this.codes = {};
         return;
@@ -1389,21 +1538,13 @@
 
       if (this.started && this.state.gameOver && !this.gameOverHandled) {
         this.gameOverHandled = true;
+        this.clearSavedGame();
         if (window.NFS.ui.closeDialogue) window.NFS.ui.closeDialogue();
         window.NFS.audio.error();
         window.NFS.ui.openGameOverModal(
           this.state,
           () => this.startRushMode(true),
-          () => {
-            this.started = false;
-            this.newsFlashTimer = 0;
-            this.togglePause(false);
-            window.NFS.audio.stopBGM();
-            this.updateContinueButtonVisibility();
-            document.getElementById('hud-bar').classList.add('hidden');
-            document.getElementById('tactical-dock').classList.add('hidden');
-            document.getElementById('title-screen').classList.remove('hidden');
-          }
+          () => this.returnToTitleScreen()
         );
       }
 

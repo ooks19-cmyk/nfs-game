@@ -23,6 +23,7 @@
       this.onDialogueComplete = null;
       this.modalOpen = false;
       this.modalLocked = false;
+      this.exitConfirmOpen = false;
       this.modalToken = 0;
       this.lastDockHtml = '';
       this.dockEnterRushCb = null;
@@ -644,6 +645,7 @@
       this.clearActiveIntervals();
       this.hideTooltip();
       this.modalLocked = false;
+      this.exitConfirmOpen = false;
       const closeBtn = document.getElementById('modal-close-btn');
       if (closeBtn) closeBtn.classList.remove('hidden');
       this.modalOpen = true;
@@ -660,9 +662,69 @@
       this.clearActiveIntervals();
       this.hideTooltip();
       this.modalLocked = false;
+      this.exitConfirmOpen = false;
       this.modalOpen = false;
       document.getElementById('modal-backdrop').classList.add('hidden');
       if (this.onStateChange) this.onStateChange();
+    }
+
+    openExitConfirmModal(options = {}) {
+      const inGame = Boolean(options.inGame);
+      const onCancel = typeof options.onCancel === 'function' ? options.onCancel : null;
+      const onReturnTitle = typeof options.onReturnTitle === 'function' ? options.onReturnTitle : null;
+      const onConfirmExit = typeof options.onConfirmExit === 'function' ? options.onConfirmExit : null;
+
+      this.openModal('🚪 종료 확인', (root) => {
+        this.exitConfirmOpen = true;
+        root.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:14px;text-align:center;padding:8px;">
+            <div style="font-size:15px;font-weight:900;color:#f8fafc;">
+              정말 게임을 종료하시겠습니까?
+            </div>
+            ${
+              inGame
+                ? `<div style="background:#18233b;border:1px solid #3f578a;border-radius:5px;padding:9px 11px;font-size:12px;color:#cbd5e1;line-height:1.5;">
+                    진행 중인 내용은 상단 <strong>💾 저장</strong> 버튼을 누른 경우에만 보관됩니다.
+                  </div>`
+                : ''
+            }
+            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+              <button class="pixel-btn primary" id="btn-exit-cancel">▶ 계속하기</button>
+              ${
+                inGame && onReturnTitle
+                  ? '<button class="pixel-btn" id="btn-exit-title">🏠 타이틀 화면으로</button>'
+                  : ''
+              }
+              <button class="pixel-btn danger" id="btn-exit-confirm">🚪 게임 종료</button>
+            </div>
+          </div>
+        `;
+
+        const cancelBtn = root.querySelector('#btn-exit-cancel');
+        if (cancelBtn) {
+          cancelBtn.addEventListener('click', () => {
+            window.NFS.audio.confirm();
+            this.closeModal(true);
+            if (onCancel) onCancel();
+          });
+        }
+        const titleBtn = root.querySelector('#btn-exit-title');
+        if (titleBtn && onReturnTitle) {
+          titleBtn.addEventListener('click', () => {
+            window.NFS.audio.confirm();
+            this.closeModal(true);
+            onReturnTitle();
+          });
+        }
+        const confirmBtn = root.querySelector('#btn-exit-confirm');
+        if (confirmBtn) {
+          confirmBtn.addEventListener('click', () => {
+            window.NFS.audio.confirm();
+            this.closeModal(true);
+            if (onConfirmExit) onConfirmExit();
+          });
+        }
+      });
     }
 
     /* ================= 사무실 PC OS 모달 ================= */
